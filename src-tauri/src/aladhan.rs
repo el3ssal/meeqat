@@ -1,13 +1,14 @@
 //! Aladhan API client. HTTPS only, fixed host, method=5 (Egyptian General
 //! Authority of Survey). Responses are validated day-by-day before caching;
 //! anything unexpected is an error, never a guessed time.
-use crate::cache::{day_is_valid, normalize_time, Cache, DayTimes, Location};
+use crate::cache::{day_is_valid, normalize_time, valid_timezone, Cache, DayTimes, Location};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub const METHOD: u32 = 5;
 const HOST: &str = "https://api.aladhan.com";
+const MAX_BODY_BYTES: usize = 2_000_000;
 
 #[derive(Debug, Deserialize)]
 struct ApiResponse {
@@ -128,7 +129,7 @@ pub fn parse_calendar(
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
     for entry in resp.data {
-        if entry.meta.method.id != METHOD || entry.meta.timezone.is_empty() {
+        if entry.meta.method.id != METHOD || !valid_timezone(&entry.meta.timezone) {
             return Err("bad_response".into());
         }
         if timezone.is_empty() {
@@ -198,13 +199,23 @@ pub async fn fetch_cache(location: &Location, year: i32, month: u32) -> Result<C
         if !status.is_success() {
             return Err("server_error".into());
         }
-        if resp.content_length().is_some_and(|len| len > 2_000_000) {
+        if resp
+            .content_length()
+            .is_some_and(|len| len > MAX_BODY_BYTES as u64)
+        {
             return Err("bad_response".into());
         }
-        let body = resp.text().await.map_err(|_| "offline".to_string())?;
-        if body.len() > 2_000_000 {
-            return Err("bad_response".into());
+        // Stream with a running cap: a chunked body is never buffered
+        // past the limit before being rejected (audit M3).
+        let mut resp = resp;
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|_| "offline".to_string())? {
+            if buf.len() + chunk.len() > MAX_BODY_BYTES {
+                return Err("bad_response".into());
+            }
+            buf.extend_from_slice(&chunk);
         }
+        let body = String::from_utf8(buf).map_err(|_| "bad_response".to_string())?;
         let (month_days, month_tz) = parse_calendar(&body, y, m)?;
         if timezone.is_empty() {
             timezone = month_tz;

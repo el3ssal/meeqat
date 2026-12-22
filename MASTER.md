@@ -227,3 +227,25 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
    sync, restart persistence, cross-timezone search.
 3. After his approval + merge: required CI check on ruleset,
    visitor-view repo check, release/launch only on his approval.
+
+## Fix-first wave (22 Dec 2026, from FINAL-AUDIT.md, local only)
+
+Fixed: H1 location-change race (cache_lock + generation check on every
+save path; sync bumps generation under the lock; superseded syncs
+return "superseded" and never overwrite), M2 core:default dropped
+(only allow-start-dragging / allow-set-size / allow-listen remain;
+names verified in tauri 2.13.1 registry cache), M3 streaming 2MB
+response cap, M4 timezone validation (empty/garbage tz invalidates
+cache and API responses), M5 scale+position clamped to monitor with
+primary-monitor fallback, M6 save failures logged via eprintln
+(file log deferred), M7 corrupt-settings guard (existing-but-corrupt
+settings.json skips autostart auto-registration; a fully deleted
+settings file after an in-app opt-out is NOT knowable and defaults
+re-apply — documented limit), M8 resizable:false (grip/Ctrl+wheel
+scale only), M9 debounced settings persist (save on grip mouseup),
+M10 hairline fixed at spec 142, M12 stale times fully dashed.
+CI guard: build.rs fails the build if src/fonts/*.woff2/OFL.txt are
+missing or empty, so a text-only push can never silently ship
+system-font fallback. Verified locally: npm check 21/21, cargo fmt
+clean, wide screenshot re-rendered. Rust compile/clippy/test still
+CI-gated (no GTK/WebKit dev libs in VM).

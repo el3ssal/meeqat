@@ -17,6 +17,10 @@ struct AppState {
     /// Bumped on every explicit location change; background refreshes
     /// capture it and refuse to overwrite a newer location.
     generation: std::sync::atomic::AtomicU64,
+    /// Serializes generation-check + cache-save (and the generation
+    /// bump on location change) so no fetch can overwrite a newer
+    /// location's cache (audit H1).
+    cache_lock: Mutex<()>,
     /// Live tray handle + checkmarked menu items, kept so toggles from
     /// the widget context menu and the tray menu stay in sync.
     tray: Mutex<Option<TrayIcon>>,
@@ -58,6 +62,31 @@ fn default_location() -> Location {
     }
 }
 
+fn log_save_failure(what: &str, err: &str) {
+    eprintln!("[meeqat] failed to save {what}: {err}");
+}
+
+/// Save `fresh` only if no location change happened since `generation`
+/// was captured. Check + save are atomic under cache_lock, and
+/// sync_location bumps the generation under the same lock, so a slow
+/// fetch can never overwrite a newer location. Returns true if saved.
+fn save_cache_guarded(state: &AppState, generation: u64, fresh: &Cache) -> bool {
+    let _guard = state
+        .cache_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+        return false;
+    }
+    match state.store.save_cache(fresh) {
+        Ok(()) => true,
+        Err(e) => {
+            log_save_failure("cache", &e);
+            false
+        }
+    }
+}
+
 fn payload(cache: &Cache, settings: &Settings, source: &str) -> StatePayload {
     StatePayload {
         days: cache.days.clone(),
@@ -82,9 +111,9 @@ async fn load_state(
     today: String,
 ) -> Result<StatePayload, String> {
     let settings = state.store.load_settings();
+    let generation = state.generation.load(std::sync::atomic::Ordering::SeqCst);
     if let Some(cached) = state.store.load_cache() {
         if cached.days.contains_key(&today) {
-            let generation = state.generation.load(std::sync::atomic::Ordering::SeqCst);
             // Usable offline. Refresh in background; notify frontend.
             let location = cached.location.clone();
             let handle = app.clone();
@@ -92,10 +121,7 @@ async fn load_state(
                 if let Ok(fresh) = aladhan::fetch_cache(&location, year, month).await {
                     // A location change during the refresh wins.
                     let current = handle.state::<AppState>();
-                    if current.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
-                        return;
-                    }
-                    if current.store.save_cache(&fresh).is_ok() {
+                    if save_cache_guarded(&current, generation, &fresh) {
                         let _ = handle.emit(
                             "times-updated",
                             serde_json::json!({
@@ -112,7 +138,13 @@ async fn load_state(
         // Cache expired for today: try live, else hand back the stale cache
         // (frontend renders dashes rather than invented times).
         if let Ok(fresh) = aladhan::fetch_cache(&cached.location, year, month).await {
-            let _ = state.store.save_cache(&fresh);
+            if save_cache_guarded(&state, generation, &fresh) {
+                return Ok(payload(&fresh, &settings, "live"));
+            }
+            // A location change won during the fetch: serve its cache.
+            if let Some(current) = state.store.load_cache() {
+                return Ok(payload(&current, &settings, "cache"));
+            }
             return Ok(payload(&fresh, &settings, "live"));
         }
         return Ok(payload(&cached, &settings, "cache"));
@@ -120,8 +152,13 @@ async fn load_state(
     // First run: default Benha, silently.
     match aladhan::fetch_cache(&default_location(), year, month).await {
         Ok(fresh) => {
-            let _ = state.store.save_cache(&fresh);
-            Ok(payload(&fresh, &settings, "live"))
+            if save_cache_guarded(&state, generation, &fresh) {
+                Ok(payload(&fresh, &settings, "live"))
+            } else if let Some(current) = state.store.load_cache() {
+                Ok(payload(&current, &settings, "cache"))
+            } else {
+                Ok(payload(&fresh, &settings, "live"))
+            }
         }
         Err(_) => Ok(StatePayload {
             days: BTreeMap::new(),
@@ -143,11 +180,25 @@ async fn sync_location(
     year: i32,
     month: u32,
 ) -> Result<StatePayload, String> {
-    state
-        .generation
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // Bump under cache_lock so in-flight guarded saves either land
+    // before this change (and get overwritten by it) or see the new
+    // generation and refuse to save.
+    let generation = {
+        let _guard = state
+            .cache_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    };
     let fresh = aladhan::fetch_cache(&location, year, month).await?;
-    state.store.save_cache(&fresh)?;
+    if !save_cache_guarded(&state, generation, &fresh) {
+        // A newer location change superseded this one while fetching;
+        // its sync owns the cache and the UI update.
+        return Err("superseded".into());
+    }
     let settings = state.store.load_settings();
     Ok(payload(&fresh, &settings, "live"))
 }
@@ -168,7 +219,9 @@ fn shell_state(app: &tauri::AppHandle) -> ShellState {
             // Clear a stale stored error once reality matches the
             // preference again (e.g. fixed outside the app).
             if actual == settings.autostart && settings.autostart_error.is_some() {
-                let _ = state.store.update_settings(|s| s.autostart_error = None);
+                if let Err(e) = state.store.update_settings(|s| s.autostart_error = None) {
+                    log_save_failure("settings", &e);
+                }
                 settings.autostart_error = None;
             }
             (actual, settings.autostart_error)
@@ -227,11 +280,13 @@ fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> ShellState {
         _ => None,
     };
     let state = app.state::<AppState>();
-    let _ = state.store.update_settings(|s| {
+    if let Err(e) = state.store.update_settings(|s| {
         s.autostart = enabled;
         s.autostart_registered = enabled && error.is_none();
         s.autostart_error = error;
-    });
+    }) {
+        log_save_failure("settings", &e);
+    }
     sync_tray_checks(app);
     shell_state(app)
 }
@@ -256,15 +311,19 @@ fn apply_tray_visible(app: &tauri::AppHandle, visible: bool) -> ShellState {
                 .tray_actual
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = visible;
-            let _ = state.store.update_settings(|s| {
+            if let Err(e) = state.store.update_settings(|s| {
                 s.tray_visible = visible;
                 s.tray_error = None;
-            });
+            }) {
+                log_save_failure("settings", &e);
+            }
         }
         Err(e) => {
-            let _ = state.store.update_settings(|s| {
+            if let Err(save_err) = state.store.update_settings(|s| {
                 s.tray_error = Some(e);
-            });
+            }) {
+                log_save_failure("settings", &save_err);
+            }
         }
     }
     sync_tray_checks(app);
@@ -362,6 +421,7 @@ pub fn run() {
             app.manage(AppState {
                 store: Store::new(dir),
                 generation: std::sync::atomic::AtomicU64::new(0),
+                cache_lock: Mutex::new(()),
                 tray: Mutex::new(None),
                 tray_actual: Mutex::new(true),
                 autostart_item: Mutex::new(None),
@@ -376,13 +436,30 @@ pub fn run() {
                 let _ = window.set_always_on_bottom(true);
                 // Clamp a restored position so the grown 880x494 base
                 // window (x saved scale) never starts off-screen.
-                if let (Ok(Some(monitor)), Ok(pos), Ok(factor)) = (
-                    window.current_monitor(),
-                    window.outer_position(),
-                    window.scale_factor(),
-                ) {
-                    let want_w = (880.0 * settings.scale * factor) as i32;
-                    let want_h = (494.0 * settings.scale * factor) as i32;
+                let monitor = window
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| window.primary_monitor().ok().flatten());
+                if let (Some(monitor), Ok(pos), Ok(factor)) =
+                    (monitor, window.outer_position(), window.scale_factor())
+                {
+                    // Clamp scale so the window can never exceed the
+                    // monitor (scale 2 = 1760x988 on a small screen);
+                    // persisted so load_state hands the frontend the
+                    // clamped value.
+                    let msize0 = monitor.size();
+                    let max_scale = (msize0.width as f64 / (880.0 * factor))
+                        .min(msize0.height as f64 / (494.0 * factor));
+                    let scale = settings.scale.min(max_scale.max(0.6));
+                    if scale < settings.scale {
+                        let store = &handle.state::<AppState>().store;
+                        if let Err(e) = store.update_settings(|s| s.scale = scale) {
+                            log_save_failure("settings", &e);
+                        }
+                    }
+                    let want_w = (880.0 * scale * factor) as i32;
+                    let want_h = (494.0 * scale * factor) as i32;
                     let mpos = monitor.position();
                     let msize = monitor.size();
                     let max_x = mpos.x + (msize.width as i32 - want_w).max(0);
@@ -483,7 +560,16 @@ pub fn run() {
             // macOS Login Items) is respected and never overridden.
             // An explicit in-app opt-out is enforced if a registration
             // reappears.
-            if settings.autostart && !settings.autostart_registered {
+            let settings_corrupt = handle.state::<AppState>().store.settings_file_corrupt();
+            if settings_corrupt {
+                // Existing-but-corrupt settings: the user's real
+                // autostart/tray choices are unknowable, so never
+                // auto-register on defaults (audit M7). The file is
+                // left in place; the next explicit toggle rewrites it.
+                eprintln!(
+                    "[meeqat] settings.json exists but is corrupt;                      skipping autostart auto-registration"
+                );
+            } else if settings.autostart && !settings.autostart_registered {
                 apply_autostart(&handle, true);
             } else if !settings.autostart && handle.autolaunch().is_enabled().unwrap_or(false) {
                 apply_autostart(&handle, false);

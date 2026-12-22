@@ -216,8 +216,22 @@ pub fn day_is_valid(day: &DayTimes) -> bool {
     true
 }
 
+/// Plausible IANA timezone name ("Africa/Cairo", "UTC", "Etc/GMT+2").
+/// Empty/garbage timezones make the cache invalid (audit M4): a legacy
+/// cache without a timezone must not count down in the wrong zone.
+pub fn valid_timezone(tz: &str) -> bool {
+    let tz = tz.trim();
+    !tz.is_empty()
+        && tz.len() <= 64
+        && tz
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+        && (tz.contains('/') || tz == "UTC")
+}
+
 pub fn cache_is_valid(cache: &Cache) -> bool {
     cache.method == 5
+        && valid_timezone(&cache.timezone)
         && cache.location.validate().is_ok()
         && !cache.days.is_empty()
         && cache
@@ -291,6 +305,20 @@ impl Store {
         }
         let raw = serde_json::to_string(cache).map_err(|_| "io_error".to_string())?;
         atomic_write(&self.cache_path(), raw.as_bytes()).map_err(|_| "io_error".to_string())
+    }
+
+    /// True when settings.json exists but is not a JSON object
+    /// (corrupt/truncated). Distinct from missing (first run): with a
+    /// corrupt file the user's autostart/tray choices are unknowable,
+    /// so startup must not auto-register autostart on defaults.
+    pub fn settings_file_corrupt(&self) -> bool {
+        match fs::read_to_string(self.settings_path()) {
+            Ok(raw) => !matches!(
+                serde_json::from_str::<serde_json::Value>(&raw),
+                Ok(serde_json::Value::Object(_))
+            ),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
     }
 
     pub fn load_settings(&self) -> Settings {
@@ -376,6 +404,50 @@ mod tests {
         bad_key.days.clear();
         bad_key.days.insert("22-12-2026".to_string(), day());
         assert!(!cache_is_valid(&bad_key));
+    }
+
+    #[test]
+    fn timezone_validation() {
+        assert!(valid_timezone("Africa/Cairo"));
+        assert!(valid_timezone("UTC"));
+        assert!(valid_timezone("Etc/GMT+2"));
+        for bad in [
+            "",
+            "  ",
+            "Cairo",
+            "Africa Cairo",
+            "../etc",
+            "Africa/Cairo;rm",
+        ] {
+            assert!(!valid_timezone(bad), "{bad}");
+        }
+        // Legacy cache with empty timezone is invalid, not Cairo-defaulted.
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-22".to_string(), day());
+        let legacy = Cache {
+            location: Location::City {
+                city: "Benha".into(),
+                country: "Egypt".into(),
+            },
+            method: 5,
+            timezone: String::new(),
+            fetched_at_unix: 0,
+            days,
+        };
+        assert!(!cache_is_valid(&legacy));
+    }
+
+    #[test]
+    fn corrupt_settings_file_is_detected() {
+        let dir = std::env::temp_dir().join(format!("meeqat-test-corrupt-{}", std::process::id()));
+        let store = Store::new(dir.clone());
+        assert!(!store.settings_file_corrupt()); // missing = first run
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.json"), "{not json").unwrap();
+        assert!(store.settings_file_corrupt());
+        fs::write(dir.join("settings.json"), r#"{"autostart":false}"#).unwrap();
+        assert!(!store.settings_file_corrupt());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

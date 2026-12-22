@@ -68,10 +68,16 @@
   function render() {
     var st = L.computeState(state.days, now());
     if (!st) {
-      // No usable data (e.g. cache expired while offline): keep last frame
-      // shape, show dashes rather than invented times.
+      // No usable data (e.g. cache expired while offline): dash
+      // EVERYTHING - stale rows/name/coral must never look current
+      // (audit M12), and never invent times.
       el['count-main'].textContent = '--:--';
       el['count-sec'].textContent = ':--';
+      el['wide-next-name'].textContent = '—';
+      document.querySelectorAll('.row').forEach(function (row) {
+        row.querySelector('.time').textContent = '--:--';
+        row.classList.remove('next');
+      });
       return;
     }
     var name = L.NAMES_AR[st.nextKey];
@@ -94,7 +100,8 @@
         Math.round(880 * state.scale),
         Math.round(494 * state.scale))).catch(function () {});
     }
-    persistSettings();
+    // No persist here: grip/wheel call this per tick. applyScale
+    // debounces the save; grip mouseup saves immediately (audit M9).
   }
 
   var persistTimer = null;
@@ -218,6 +225,7 @@
       closePanel();
       return true;
     }).catch(function (err) {
+      if (err === 'superseded') return false; // newer sync owns the UI
       setPanelMessage(err === 'offline'
         ? 'محتاج نت أول مرة للموقع ده'
         : err === 'not_found' || err === 'invalid_location'
@@ -315,6 +323,8 @@
       var up = function () {
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', up);
+        clearTimeout(persistTimer);
+        persistSettings(); // final scale, saved once
       };
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);

@@ -14,7 +14,7 @@
         "label": "main",
         "minHeight": 296,
         "minWidth": 528,
-        "resizable": true,
+        "resizable": false,
         "shadow": false,
         "skipTaskbar": true,
         "title": "Meeqat",
