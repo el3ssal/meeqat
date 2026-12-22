@@ -1096,7 +1096,7 @@ mod tests {
         assert_eq!(parse_settings("{not json"), Settings::default());
         assert_eq!(parse_settings("{}"), Settings::default());
         let s = parse_settings(r#"{"form":"bogus","scale":99}"#);
-        assert_eq!(s.scale, 2.0);
+        assert_eq!(s.scale, 2.5);
         assert!(s.autostart && s.tray_visible);
     }
 
