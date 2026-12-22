@@ -1,0 +1,11 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+dist/
+*.log
+.DS_Store
+*.tmp
+.env*
+src-tauri/icons/icon.icns
+src-tauri/icons/Square*Logo*.png
+src-tauri/icons/StoreLogo.png

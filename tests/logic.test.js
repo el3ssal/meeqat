@@ -1,0 +1,101 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const L = require('../src/logic.js');
+
+const DAY = { fajr: '05:15', sunrise: '06:48', dhuhr: '11:54', asr: '14:41', maghrib: '16:59', isha: '18:23' };
+function days(now, tomorrowFajr) {
+  const d = {};
+  d[L.dateKey(now)] = { ...DAY };
+  d[L.dateKey(L.addDays(now, 1))] = { ...DAY, fajr: tomorrowFajr || '05:16' };
+  return d;
+}
+const at = (h, m, s) => new Date(2026, 11, 22, h, m, s || 0);
+
+test('before Fajr: next is Fajr, sunrise never targeted', () => {
+  const st = L.computeState(days(at(4, 0)), at(4, 0, 0));
+  assert.equal(st.nextKey, 'fajr');
+  assert.equal(st.secondsLeft, 75 * 60);
+});
+
+test('between Fajr and sunrise: next is Dhuhr, not sunrise', () => {
+  const st = L.computeState(days(at(6, 0)), at(6, 0, 0));
+  assert.equal(st.nextKey, 'dhuhr');
+});
+
+test('exactly at a prayer time: moves to the following prayer', () => {
+  const st = L.computeState(days(at(18, 23)), at(18, 23, 0));
+  assert.equal(st.nextKey, 'fajr');
+  assert.equal(st.isTomorrow, true);
+});
+
+test('after Isha: targets tomorrow Fajr across midnight', () => {
+  const st = L.computeState(days(at(23, 59, 30)), at(23, 59, 30));
+  assert.equal(st.nextKey, 'fajr');
+  assert.equal(st.nextTime24, '05:16');
+  assert.equal(st.secondsLeft, 30 + (5 * 3600 + 16 * 60));
+  assert.equal(L.formatCountdown(st.secondsLeft), '05:16:30');
+});
+
+test('just after midnight: today Fajr from the new day entry', () => {
+  const now = new Date(2026, 11, 23, 0, 0, 10);
+  const d = {}; d[L.dateKey(now)] = { ...DAY, fajr: '05:16' };
+  const st = L.computeState(d, now);
+  assert.equal(st.nextKey, 'fajr');
+  assert.equal(st.isTomorrow, false);
+});
+
+test('missing tomorrow after Isha -> null (no invented times)', () => {
+  const d = {}; d[L.dateKey(at(20, 0))] = { ...DAY };
+  assert.equal(L.computeState(d, at(20, 0)), null);
+});
+
+test('invalid / out-of-order day -> null', () => {
+  const d = days(at(10, 0));
+  d[L.dateKey(at(10, 0))].asr = '11:00'; // before Dhuhr
+  assert.equal(L.computeState(d, at(10, 0)), null);
+  assert.equal(L.computeState(null, at(10, 0)), null);
+  assert.equal(L.computeState({}, at(10, 0)), null);
+});
+
+test('format12h zero-padded, no AM/PM', () => {
+  assert.equal(L.format12h('05:15'), '05:15');
+  assert.equal(L.format12h('14:41'), '02:41');
+  assert.equal(L.format12h('00:05'), '12:05');
+  assert.equal(L.format12h('12:00'), '12:00');
+  assert.equal(L.format12h('bad'), '--:--');
+});
+
+test('formatCountdown HH:MM:SS ticking format', () => {
+  assert.equal(L.formatCountdown(0), '00:00:00');
+  assert.equal(L.formatCountdown(305), '00:05:05');
+  assert.equal(L.formatCountdown(3661), '01:01:01');
+});
+
+test('parseTimeToMinutes rejects junk', () => {
+  assert.equal(L.parseTimeToMinutes('24:00'), null);
+  assert.equal(L.parseTimeToMinutes('5:60'), null);
+  assert.equal(L.parseTimeToMinutes('05:15 (EET)'), null); // Rust strips suffixes before storage
+  assert.equal(L.parseTimeToMinutes(515), null);
+});
+
+test('fallback days are valid and target correctly at 18:18', () => {
+  const now = at(18, 18, 0);
+  const st = L.computeState(L.fallbackDays(now), now);
+  assert.equal(st.nextKey, 'isha');
+  assert.equal(L.formatCountdown(st.secondsLeft), '00:05:00');
+});
+
+test('zonedNow converts to location wall time', () => {
+  // 2026-12-22T16:18:00Z = 18:18 Cairo (UTC+2) = 19:18 Makkah (UTC+3).
+  const instant = new Date(Date.UTC(2026, 11, 22, 16, 18, 0));
+  const cairo = L.zonedNow(instant, 'Africa/Cairo');
+  assert.equal(cairo.getHours(), 18);
+  assert.equal(cairo.getMinutes(), 18);
+  const makkah = L.zonedNow(instant, 'Asia/Riyadh');
+  assert.equal(makkah.getHours(), 19);
+  assert.equal(L.dateKey(cairo), '2026-12-22');
+  // Invalid zone falls back to the given date.
+  assert.equal(L.zonedNow(instant, 'Not/AZone'), instant);
+  assert.equal(L.zonedNow(instant, ''), instant);
+});

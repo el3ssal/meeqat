@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeqat — ميقات</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="widget" class="widget form-wide" aria-label="مواقيت الصلاة">
+    <!-- Wide form -->
+    <section id="wide" class="form">
+      <header class="pill">
+        <div class="pill-text">
+          <span id="wide-next-name" class="pill-name">—</span>
+          <span class="pill-label">تبقى على الأذان</span>
+        </div>
+        <div id="wide-countdown" class="countdown" dir="ltr">--:--:--</div>
+      </header>
+      <div class="columns">
+        <div class="col" id="col-right"></div>
+        <div class="hairline" aria-hidden="true"></div>
+        <div class="col" id="col-left"></div>
+      </div>
+    </section>
+
+    <!-- Compact form -->
+    <section id="compact" class="form" hidden>
+      <div class="compact-top">
+        <span id="compact-next-name" class="compact-name">—</span>
+        <span id="compact-icon" class="compact-icon" aria-hidden="true"></span>
+      </div>
+      <div id="compact-next-time" class="compact-time" dir="ltr">--:--</div>
+      <div class="compact-label">المتبقى</div>
+      <div id="compact-countdown" class="countdown compact-countdown" dir="ltr">--:--:--</div>
+    </section>
+
+    <!-- Tiny affordances only: location pin + form toggle. No status text. -->
+    <div class="affordances">
+      <button id="btn-location" type="button" title="الموقع" aria-label="الموقع">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+      </button>
+      <button id="btn-form" type="button" title="تبديل الشكل" aria-label="تبديل الشكل">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M4 5h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm0 8h7a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"/></svg>
+      </button>
+    </div>
+    <div id="grip" class="grip" title="تغيير الحجم" aria-hidden="true"></div>
+
+    <!-- Location panel: current location + search ONLY. No presets. -->
+    <section id="panel" class="panel" hidden aria-label="اختيار الموقع">
+      <div class="panel-head">
+        <span>الموقع</span>
+        <button id="btn-panel-close" type="button" aria-label="إغلاق">✕</button>
+      </div>
+      <div id="panel-current-label" class="panel-current"></div>
+      <button id="btn-current-location" type="button" class="panel-action">◎ موقعي الحالي</button>
+      <div class="panel-search">
+        <input id="input-city" type="text" placeholder="المدينة" autocomplete="off">
+        <input id="input-country" type="text" placeholder="الدولة" autocomplete="off">
+        <button id="btn-search" type="button" class="panel-action">بحث</button>
+      </div>
+      <p id="panel-message" class="panel-message" role="status"></p>
+    </section>
+  </main>
+  <script src="logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

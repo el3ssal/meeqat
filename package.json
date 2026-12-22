@@ -1,0 +1,14 @@
+{
+  "description": "Meeqat (ميقات) — calm prayer-times desktop widget for Windows and macOS",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  },
+  "name": "meeqat",
+  "private": true,
+  "scripts": {
+    "check": "node --check src/logic.js && node --check src/app.js && node --test \"tests/*.test.js\"",
+    "tauri": "tauri",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "version": "0.1.0"
+}
