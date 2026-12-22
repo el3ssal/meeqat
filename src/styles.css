@@ -172,6 +172,10 @@ html, body {
   padding: 4px 14px; font: inherit; cursor: pointer;
 }
 .panel-shell .shell-error { color: var(--coral); }
+.panel-prayers { flex-wrap: wrap; justify-content: flex-start; border-radius: 24px; cursor: default; }
+.panel-prayers label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.panel-prayers input[type="checkbox"] { width: 1.1em; height: 1.1em; accent-color: var(--coral); cursor: pointer; }
+.panel-row input[type="range"] { accent-color: var(--coral); cursor: pointer; width: 45%; }
 /* ---- Right-click context menu ---- */
 .context-menu {
   position: absolute; z-index: 10; min-width: min(340px, calc(100% - 24px)); max-width: calc(100% - 24px);

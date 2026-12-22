@@ -149,6 +149,89 @@
     return { prayer: st.nextKey, dateKey: dk, dedupeKey: dk + ':' + st.nextKey };
   }
 
+  // Prayer due NOW: one of the five prayers (never sunrise) whose
+  // minute started within the last 60 seconds. Fires once in that
+  // minute, never late (an app started 5 min after Maghrib must not
+  // blast the adhan). Returns {prayer, dateKey, dedupeKey} or null.
+  function prayerDue(days, now) {
+    if (!days) return null;
+    var today = days[dateKey(now)];
+    if (!dayIsValid(today)) return null;
+    var nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    for (var i = 0; i < PRAYERS.length; i++) {
+      var diff = nowSec - parseTimeToMinutes(today[PRAYERS[i]]) * 60;
+      if (diff >= 0 && diff < 60) {
+        var dk = dateKey(now);
+        return { prayer: PRAYERS[i], dateKey: dk, dedupeKey: dk + ':' + PRAYERS[i] };
+      }
+    }
+    return null;
+  }
+
+  // Which recording a prayer uses: Fajr has its own adhan (with
+  // «الصلاة خير من النوم» twice after حي على الفلاح); the other four
+  // share the regular recording.
+  function adhanKind(prayer) { return prayer === 'fajr' ? 'fajr' : 'regular'; }
+
+  // UTC offset (minutes) of an IANA zone at an instant, via Intl.
+  // Invalid/absent zone -> null.
+  function tzOffsetMinutes(date, timeZone) {
+    if (!timeZone) return null;
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: timeZone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).formatToParts(date);
+      var v = {};
+      parts.forEach(function (x) { v[x.type] = Number(x.value); });
+      var asUTC = Date.UTC(v.year, v.month - 1, v.day, v.hour % 24, v.minute, v.second);
+      return Math.round((asUTC - date.getTime()) / 60000);
+    } catch (e) { return null; }
+  }
+
+  // DST override shift, in minutes, to ADD to the cached (auto,
+  // location-tz) prayer times. mode: 'auto' | 'on' | 'off'.
+  // Auto = location timezone rules (Aladhan times already carry them).
+  // Manual on/off forces standard+1h / standard, where standard is
+  // the year's minimum offset (Jan/Jul sampled) — so a zone with no
+  // DST shifts +1h when forced on and 0 when forced off. Display,
+  // countdown, reminder and adhan all consume the shifted days, so
+  // one shift here moves everything together. No refetch needed.
+  function dstShiftMinutes(now, timeZone, mode) {
+    if (mode !== 'on' && mode !== 'off') return 0;
+    var cur = tzOffsetMinutes(now, timeZone);
+    if (cur === null) return mode === 'on' ? 60 : 0;
+    var y = now.getFullYear();
+    var jan = tzOffsetMinutes(new Date(Date.UTC(y, 0, 15, 12)), timeZone);
+    var jul = tzOffsetMinutes(new Date(Date.UTC(y, 6, 15, 12)), timeZone);
+    var standard = Math.min(jan === null ? cur : jan, jul === null ? cur : jul);
+    var desired = mode === 'on' ? standard + 60 : standard;
+    return desired - cur;
+  }
+
+  // Shift every stored time by `minutes` (may cross midnight into the
+  // adjacent date). Returns a NEW days object; input untouched.
+  function shiftDays(days, minutes) {
+    if (!days || !minutes) return days;
+    var out = {};
+    Object.keys(days).sort().forEach(function (dk) {
+      var parts = dk.split('-').map(Number);
+      var base = new Date(parts[0], parts[1] - 1, parts[2]);
+      Object.keys(days[dk]).forEach(function (key) {
+        var mins = parseTimeToMinutes(days[dk][key]);
+        if (mins === null) return;
+        var total = mins + minutes;
+        var dayOffset = Math.floor(total / 1440);
+        var within = total - dayOffset * 1440;
+        var ndk = dateKey(addDays(base, dayOffset));
+        if (!out[ndk]) out[ndk] = {};
+        out[ndk][key] = pad2(Math.floor(within / 60)) + ':' + pad2(within % 60);
+      });
+    });
+    return out;
+  }
+
   var api = {
     PRAYERS: PRAYERS, NAMES_AR: NAMES_AR,
     FALLBACK_TODAY: FALLBACK_TODAY, FALLBACK_TOMORROW_FAJR: FALLBACK_TOMORROW_FAJR,
@@ -157,7 +240,9 @@
     formatCountdown: formatCountdown, splitCountdown: splitCountdown,
     dayIsValid: dayIsValid,
     computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow,
-    reminderDue: reminderDue
+    reminderDue: reminderDue, prayerDue: prayerDue, adhanKind: adhanKind,
+    tzOffsetMinutes: tzOffsetMinutes, dstShiftMinutes: dstShiftMinutes,
+    shiftDays: shiftDays
   };
   global.PrayerLogic = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

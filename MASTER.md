@@ -18,23 +18,45 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 - **Countdown logic in ONE place: `src/logic.js`** (pure, DOM-free, Node
   tests). Rust owns fetch/cache/validation/window/tray. No duplicated
   algorithm.
-- **Ahmed decisions 22 Dec 2026 (reminder/madhab)**: NO adhan sound,
-  NO general notifications — widget only. One opt-in exception:
-  system notification 15 min before each of the five prayers (not
-  sunrise), system sound only, DEFAULT OFF, toggle in location panel
-  («تنبيه قبل الصلاة بربع ساعة»). Timing in `logic.js reminderDue`
-  (fires only inside the 15th minute, never late), from cached times
-  + location timezone; Rust `send_reminder` enforces opt-in and
-  persisted per-prayer/day dedupe (`settings.reminder_last`).
-  `tauri-plugin-notification` 2.8.1, Rust-side only (no capability
-  permissions granted); permission requested only on enable (desktop
-  plugin always grants, no OS prompt). OS delivery/sound unverified
-  until Ahmed's PC test. Asr school setting («حساب العصر»):
-  default 0 standard/Shafi'i = Egypt (`method=5&school=0`), 1 Hanafi
-  selectable; persisted, sent on every API request, stored in cache
-  meta (`cache.school`) — wrong-school cache is never shown as
-  current; changing refetches first and only then persists, so an
-  offline change keeps the old consistent setting/cache pair.
+- **Ahmed decisions 22 Dec 2026 (adhan/notifications/DST, supersedes
+  the earlier "no adhan" decision same day)**: «أذان كامل مضمّن في
+  البرنامج + إشعارات». Full embedded adhan at each of the five
+  prayers (never sunrise), DEFAULT ON, per-prayer toggles with Fajr
+  separate («خل بالك ان اذان الفجر غير باقي الصلوات» — Fajr recording
+  includes «الصلاة خير من النوم»), volume slider, never overlaps
+  (one HTMLAudioElement; MP3 in `src/audio/`, CSP `media-src 'self'`,
+  chosen over Rust rodio: WebView2/WKWebView play MP3 natively, zero
+  new dependencies, trivial stop/volume). Timing `logic.js
+  prayerDue` (only inside the prayer minute, never late) from cached
+  times + location tz + DST shift; Rust `claim_adhan` enforces
+  toggles + persisted per-prayer/day dedupe before playback.
+  Recordings (license file `assets/adhan-LICENSE.md`): regular =
+  "Beautiful adhan" by Adam-synagda, CC0 1.0, Wikimedia Commons
+  (2:34, format-converted only); Fajr = "Eid al-Fitr Fajr azan at
+  Malmö Mosque" by Islamic Center Malmö (Besim Azemi), CC BY 3.0 via
+  Commons/YouTube CC (license confirmed at source 2020-02-12 by
+  YouTubeReviewBot), audio extracted + MP3, untrimmed (4:08, mosque
+  ambience retained — Ahmed's ear is the verdict). Build guard
+  fails if either MP3 is missing. At-prayer notification DEFAULT ON
+  («حان وقت صلاة X — اضغط لإيقاف الأذان») with registered
+  `stop-adhan` action button; body tap or button emits `stop-adhan`
+  (plugin `on_action`, Rust-side, no capability permissions).
+  OS limits (plugin docs): Windows reports clicks only while the
+  toast is on screen, not from Action Center; no OS lets us pin the
+  toast for the whole adhan. Always-available stop paths: tray menu
+  «إيقاف الأذان», right-click menu (while playing), panel button,
+  clicking the widget, Esc. 15-min reminder stays a separate
+  opt-in, DEFAULT OFF. Asr school: default 0 standard/Egypt
+  (`method=5&school=0`), 1 Hanafi selectable, refetch-first.
+  **DST** («التوقيت الصيفي: تلقائي / مفعّل / معطّل», default auto):
+  auto = location-tz rules via Intl (Aladhan times already in
+  location tz); manual on/off = standard+1h / standard relative to
+  auto for that date (`logic.js dstShiftMinutes`, standard = year's
+  minimum Jan/Jul offset; no-DST zone: on=+1h, off=as-is), applied
+  via `shiftDays` to display+countdown+reminder+adhan together,
+  immediately, no refetch. Egypt Apr/Oct boundaries unit-tested.
+  OS notification delivery/click + real playback unverified until
+  Ahmed's PC test.
 - **Data**: Aladhan API, `method=5` (Egyptian General Authority). Rust
   fetches current + next month (`calendarByCity`; coordinates use
   `/v1/calendar/{y}/{m}` with lat/long — the public API has no

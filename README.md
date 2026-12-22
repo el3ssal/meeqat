@@ -52,10 +52,19 @@ and a live `HH:MM:SS` countdown to the next prayer.
   (Aladhan `method=5`). Asr calculation defaults to the standard
   (Egypt) school and can be switched to Hanafi in the location panel;
   changing it refetches times (needs internet once).
-- **No adhan, no notifications by default** — Meeqat is just a widget.
-  The one exception is opt-in: a system notification 15 minutes
-  before each prayer (system sound only), off unless you enable it
-  in the location panel.
+- **Adhan + notifications** — a full embedded adhan plays at each
+  prayer time (Fajr has its own recording, with «الصلاة خير من النوم»),
+  with a notification whose click / «إيقاف الأذان» button stops it.
+  Per-prayer toggles (Fajr separate), volume, and master on/off live
+  in the location panel; stop anytime from the notification, tray
+  menu, right-click menu, panel button, clicking the widget, or Esc.
+  An optional reminder 15 minutes before each prayer is separate and
+  off by default. Recordings: see `assets/adhan-LICENSE.md`
+  (regular CC0, Fajr CC BY 3.0, via Wikimedia Commons).
+- **Daylight saving** — «التوقيت الصيفي: تلقائي / مفعّل / معطّل» in the
+  panel. Auto follows the location timezone; forcing on/off shifts
+  displayed times, countdown, reminder and adhan by an hour relative
+  to auto, immediately and without refetching.
 
 ## Data & privacy
 

@@ -57,3 +57,25 @@ test('reminder default off, asr school default standard (Egypt)', () => {
   assert.equal(junk.reminder_enabled, false);
   assert.equal(junk.asr_school, 0);
 });
+
+test('adhan + prayer notification default on, reminder off, DST auto', () => {
+  const s = normalizeSettings({});
+  assert.equal(s.adhan_enabled, true);
+  assert.deepEqual(s.adhan_prayers,
+    { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true });
+  assert.equal(s.adhan_volume, 0.8);
+  assert.equal(s.prayer_notification_enabled, true);
+  assert.equal(s.dst_mode, 'auto');
+  const off = normalizeSettings({
+    adhan_enabled: false, adhan_prayers: { fajr: false },
+    adhan_volume: 5, prayer_notification_enabled: false, dst_mode: 'off'
+  });
+  assert.equal(off.adhan_enabled, false);
+  assert.equal(off.adhan_prayers.fajr, false); // Fajr toggle separate
+  assert.equal(off.adhan_prayers.isha, true);
+  assert.equal(off.adhan_volume, 1);
+  assert.equal(off.prayer_notification_enabled, false);
+  assert.equal(off.dst_mode, 'off');
+  assert.equal(normalizeSettings({ dst_mode: 'junk' }).dst_mode, 'auto');
+  assert.equal(normalizeSettings({ adhan_volume: 'loud' }).adhan_volume, 0.8);
+});

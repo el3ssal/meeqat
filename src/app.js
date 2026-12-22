@@ -20,7 +20,10 @@
     scale: 1,
     // Real autostart/tray state from Rust (dev path: local defaults).
     shell: { autostart: true, tray_visible: true, autostart_error: null, tray_error: null,
-      reminder_enabled: false, asr_school: 0 }
+      reminder_enabled: false, asr_school: 0,
+      adhan_enabled: true,
+      adhan_prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
+      adhan_volume: 0.8, prayer_notification_enabled: true, dst_mode: 'auto' }
   };
 
   var el = {};
@@ -29,7 +32,9 @@
    'grip', 'panel', 'btn-panel-close', 'panel-current-label',
    'btn-current-location', 'input-city', 'input-country', 'btn-search',
    'panel-message', 'panel-shell-status', 'context-menu',
-   'chk-reminder', 'sel-asr-school',
+   'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
+   'btn-stop-adhan', 'chk-prayer-notification', 'sel-dst-mode',
+   'menu-stop-adhan',
    'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
 
 
@@ -42,6 +47,14 @@
       return d;
     }
     return L.zonedNow(new Date(), state.timezone);
+  }
+
+  // Cached days with the DST override applied. Display, countdown,
+  // reminder and adhan ALL read through here, so manual DST on/off
+  // moves everything together, immediately, with no refetch.
+  function effectiveDays() {
+    var shift = L.dstShiftMinutes(now(), state.timezone, state.shell.dst_mode);
+    return shift ? L.shiftDays(state.days, shift) : state.days;
   }
 
   function buildRows() {
@@ -68,7 +81,7 @@
   }
 
   function render() {
-    var st = L.computeState(state.days, now());
+    var st = L.computeState(effectiveDays(), now());
     if (!st) {
       // No usable data (e.g. cache expired while offline): dash
       // EVERYTHING - stale rows/name/coral must never look current
@@ -127,7 +140,12 @@
           scale: state.scale,
           autostart: state.shell.autostart, tray_visible: state.shell.tray_visible,
           reminder_enabled: state.shell.reminder_enabled,
-          asr_school: state.shell.asr_school
+          asr_school: state.shell.asr_school,
+          adhan_enabled: state.shell.adhan_enabled,
+          adhan_prayers: state.shell.adhan_prayers,
+          adhan_volume: state.shell.adhan_volume,
+          prayer_notification_enabled: state.shell.prayer_notification_enabled,
+          dst_mode: state.shell.dst_mode
         }));
       } catch (e) { /* dev path only */ }
     }
@@ -156,10 +174,23 @@
     state.shell = {
       autostart: n.autostart, tray_visible: n.tray_visible,
       autostart_error: n.autostart_error, tray_error: n.tray_error,
-      reminder_enabled: n.reminder_enabled, asr_school: n.asr_school
+      reminder_enabled: n.reminder_enabled, asr_school: n.asr_school,
+      adhan_enabled: n.adhan_enabled, adhan_prayers: n.adhan_prayers,
+      adhan_volume: n.adhan_volume,
+      prayer_notification_enabled: n.prayer_notification_enabled,
+      dst_mode: n.dst_mode
     };
     el['chk-reminder'].checked = n.reminder_enabled;
     el['sel-asr-school'].value = String(n.asr_school);
+    el['chk-adhan'].checked = n.adhan_enabled;
+    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
+      box.checked = n.adhan_prayers[box.dataset.adhanPrayer] !== false;
+    });
+    el['rng-adhan-volume'].value = String(Math.round(n.adhan_volume * 100));
+    el['chk-prayer-notification'].checked = n.prayer_notification_enabled;
+    el['sel-dst-mode'].value = n.dst_mode;
+    if (adhanAudio) adhanAudio.volume = n.adhan_volume;
+    render(); // DST mode may have changed the displayed times
     renderShell();
   }
   // Re-query real state from Rust every time a menu/panel opens, so
@@ -247,11 +278,94 @@
   var reminderSent = {};
   function checkReminder() {
     if (!invoke || !state.shell.reminder_enabled) return;
-    var due = L.reminderDue(state.days, now());
+    var due = L.reminderDue(effectiveDays(), now());
     if (!due || reminderSent[due.dedupeKey]) return;
     reminderSent[due.dedupeKey] = true;
     invoke('send_reminder', { prayer: due.prayer, dateKey: due.dateKey })
       .catch(function () {});
+  }
+
+  // ---- Adhan playback + at-prayer notification ----
+  // Bundled MP3s only (src/audio/), no network. Fajr plays its own
+  // recording («الصلاة خير من النوم»); the other four share the
+  // regular one. HTMLAudioElement: WebView2/WKWebView both play
+  // MP3 natively, CSP media-src 'self' — far lighter than a Rust
+  // audio stack, and stop/volume are trivial. One element, so
+  // overlap is impossible; Rust claim_adhan dedupes per prayer/day
+  // persisted, so restarts never replay.
+  var adhanAudio = null;
+  var adhanPlaying = false;
+  var adhanClaimed = {};
+  function setAdhanUi(playing) {
+    adhanPlaying = playing;
+    el['btn-stop-adhan'].hidden = !playing;
+    el['menu-stop-adhan'].hidden = !playing;
+  }
+  function stopAdhan() {
+    if (adhanAudio) { adhanAudio.pause(); adhanAudio.currentTime = 0; }
+    setAdhanUi(false);
+  }
+  function playAdhan(prayer) {
+    if (adhanPlaying) return; // never overlap
+    if (!adhanAudio) {
+      adhanAudio = new Audio();
+      adhanAudio.preload = 'auto';
+      adhanAudio.addEventListener('ended', function () { setAdhanUi(false); });
+      adhanAudio.addEventListener('error', function () { setAdhanUi(false); });
+    }
+    adhanAudio.src = L.adhanKind(prayer) === 'fajr'
+      ? 'audio/adhan-fajr.mp3' : 'audio/adhan-regular.mp3';
+    adhanAudio.volume = state.shell.adhan_volume;
+    setAdhanUi(true);
+    var p = adhanAudio.play();
+    if (p && p.catch) p.catch(function () { setAdhanUi(false); });
+  }
+  function checkPrayerDue() {
+    if (!invoke) return;
+    var due = L.prayerDue(effectiveDays(), now());
+    if (!due || adhanClaimed[due.dedupeKey]) return;
+    adhanClaimed[due.dedupeKey] = true;
+    var willPlay = state.shell.adhan_enabled
+      && state.shell.adhan_prayers[due.prayer] !== false;
+    // Notification first (it carries the stop action), then claim
+    // + play. Both dedupe in Rust; a disabled feature is a no-op.
+    invoke('send_prayer_notification', {
+      prayer: due.prayer, dateKey: due.dateKey, adhanPlaying: willPlay
+    }).catch(function () {});
+    if (!willPlay) return;
+    invoke('claim_adhan', { prayer: due.prayer, dateKey: due.dateKey })
+      .then(function (claimed) { if (claimed) playAdhan(due.prayer); })
+      .catch(function () {});
+  }
+  function saveAlertSettings() {
+    var prayers = {};
+    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
+      prayers[box.dataset.adhanPrayer] = box.checked;
+    });
+    var next = {
+      adhan_enabled: el['chk-adhan'].checked,
+      adhan_prayers: prayers,
+      adhan_volume: Number(el['rng-adhan-volume'].value) / 100,
+      prayer_notification_enabled: el['chk-prayer-notification'].checked,
+      dst_mode: el['sel-dst-mode'].value
+    };
+    if (!invoke) { // dev path
+      Object.assign(state.shell, next);
+      if (adhanAudio) adhanAudio.volume = next.adhan_volume;
+      persistSettings();
+      render();
+      return;
+    }
+    invoke('set_alert_settings', {
+      adhanEnabled: next.adhan_enabled,
+      adhanPrayers: next.adhan_prayers,
+      adhanVolume: next.adhan_volume,
+      prayerNotificationEnabled: next.prayer_notification_enabled,
+      dstMode: next.dst_mode
+    }).then(applyShell).catch(function () {
+      refreshShell();
+      setPanelMessage('مش قادر أحفظ الإعدادات، اتأكد من إعدادات إشعارات النظام');
+    });
   }
 
   function wireEvents() {
@@ -276,6 +390,17 @@
           setPanelMessage('مش قادر أفعّل التنبيه، اتأكد من إعدادات إشعارات النظام');
         });
     });
+    ['chk-adhan', 'chk-prayer-notification', 'sel-dst-mode'].forEach(function (id) {
+      el[id].addEventListener('change', saveAlertSettings);
+    });
+    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
+      box.addEventListener('change', saveAlertSettings);
+    });
+    el['rng-adhan-volume'].addEventListener('input', function () {
+      if (adhanAudio) adhanAudio.volume = Number(el['rng-adhan-volume'].value) / 100;
+    });
+    el['rng-adhan-volume'].addEventListener('change', saveAlertSettings);
+    el['btn-stop-adhan'].addEventListener('click', stopAdhan);
     el['sel-asr-school'].addEventListener('change', function () {
       var school = Number(el['sel-asr-school'].value) === 1 ? 1 : 0;
       if (!invoke) { // dev path: no refetch possible
@@ -346,6 +471,8 @@
         if (invoke) invoke('hide_widget').catch(function () {});
       } else if (action === 'location') {
         openPanel();
+      } else if (action === 'stop-adhan') {
+        stopAdhan();
       } else if (action === 'quit') {
         if (invoke) invoke('quit_widget').catch(function () {});
       }
@@ -356,7 +483,7 @@
       }
     });
     window.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') closeContextMenu();
+      if (e.key === 'Escape') { closeContextMenu(); stopAdhan(); }
     });
     window.addEventListener('blur', closeContextMenu);
 
@@ -364,6 +491,7 @@
     el.widget.addEventListener('mousedown', function (e) {
       if (e.button !== 0) return;
       if (e.target.closest('button, input, .panel, .grip, .context-menu')) return;
+      if (adhanPlaying) { stopAdhan(); return; } // click stops the adhan
       if (tauri && tauri.window) {
         tauri.window.getCurrentWindow().startDragging().catch(function () {});
       }
@@ -442,13 +570,28 @@
         state.shell.tray_visible = saved.tray_visible;
         state.shell.reminder_enabled = saved.reminder_enabled;
         state.shell.asr_school = saved.asr_school;
+        state.shell.adhan_enabled = saved.adhan_enabled;
+        state.shell.adhan_prayers = saved.adhan_prayers;
+        state.shell.adhan_volume = saved.adhan_volume;
+        state.shell.prayer_notification_enabled = saved.prayer_notification_enabled;
+        state.shell.dst_mode = saved.dst_mode;
         el['chk-reminder'].checked = saved.reminder_enabled;
         el['sel-asr-school'].value = String(saved.asr_school);
+        el['chk-adhan'].checked = saved.adhan_enabled;
+        document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
+          box.checked = saved.adhan_prayers[box.dataset.adhanPrayer] !== false;
+        });
+        el['rng-adhan-volume'].value = String(Math.round(saved.adhan_volume * 100));
+        el['chk-prayer-notification'].checked = saved.prayer_notification_enabled;
+        el['sel-dst-mode'].value = saved.dst_mode;
       } catch (e) { /* ignore */ }
       state.days = L.fallbackDays(now());
       ready = Promise.resolve();
     }
     if (tauri && tauri.event) {
+      // Notification action/button, tray menu: stop playback.
+      tauri.event.listen('stop-adhan', function () { stopAdhan(); })
+        .catch(function () {});
       tauri.event.listen('times-updated', function (e) {
         if (e.payload && e.payload.days) {
           state.days = e.payload.days;
@@ -470,6 +613,7 @@
       }
       setInterval(render, 1000); // countdown ticks every second, always
       setInterval(checkReminder, 1000);
+      setInterval(checkPrayerDue, 1000);
       if (invoke) {
         // Periodic refresh: hourly + on location-date change, so an
         // always-on widget never dies when its cache window passes.

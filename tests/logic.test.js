@@ -125,3 +125,44 @@ test('reminderDue: fires only inside the 15th minute before a prayer', () => {
   assert.equal(f.dedupeKey, '2026-12-23:fajr');
   assert.equal(reminderDue(null, new Date()), null);
 });
+
+test('prayerDue: fires only inside the prayer minute, never sunrise/late', () => {
+  const days = { '2026-12-22': { fajr: '05:15', sunrise: '06:48', dhuhr: '11:54', asr: '14:41', maghrib: '16:59', isha: '18:23' } };
+  assert.equal(L.prayerDue(days, new Date(2026, 11, 22, 16, 58, 59)), null);
+  const due = L.prayerDue(days, new Date(2026, 11, 22, 16, 59, 30));
+  assert.equal(due.prayer, 'maghrib');
+  assert.equal(due.dedupeKey, '2026-12-22:maghrib');
+  assert.equal(L.prayerDue(days, new Date(2026, 11, 22, 17, 0, 0)), null); // never late
+  assert.equal(L.prayerDue(days, new Date(2026, 11, 22, 6, 48, 10)), null); // sunrise
+  assert.equal(L.prayerDue(null, new Date()), null);
+  // Fajr uses its own recording («الصلاة خير من النوم»).
+  assert.equal(L.adhanKind('fajr'), 'fajr');
+  for (const p of ['dhuhr', 'asr', 'maghrib', 'isha']) assert.equal(L.adhanKind(p), 'regular');
+});
+
+test('DST override: Egypt boundaries, no-DST zone, shiftDays', () => {
+  const cairo = 'Africa/Cairo';
+  // Winter (standard UTC+2): forcing on adds an hour, off is as-is.
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 0, 15, 12)), cairo, 'on'), 60);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 0, 15, 12)), cairo, 'off'), 0);
+  // Summer (DST UTC+3): forcing off removes an hour, on is as-is.
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 6, 15, 12)), cairo, 'on'), 0);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 6, 15, 12)), cairo, 'off'), -60);
+  // Egypt 2026 boundaries: DST starts last Friday of April (24th),
+  // ends last Thursday of October (29th) — checked either side.
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 3, 23, 12)), cairo, 'on'), 60);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 3, 25, 12)), cairo, 'on'), 0);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 9, 28, 12)), cairo, 'off'), -60);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 9, 30, 12)), cairo, 'off'), 0);
+  assert.equal(L.dstShiftMinutes(new Date(), cairo, 'auto'), 0);
+  // Zone with no DST (Asia/Riyadh): on = +1h, off = as-is.
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 6, 15, 12)), 'Asia/Riyadh', 'on'), 60);
+  assert.equal(L.dstShiftMinutes(new Date(Date.UTC(2026, 6, 15, 12)), 'Asia/Riyadh', 'off'), 0);
+  // shiftDays moves every time, input untouched, midnight-safe.
+  const days = { '2026-12-22': { fajr: '05:15', isha: '18:23' } };
+  assert.deepEqual(L.shiftDays(days, 60), { '2026-12-22': { fajr: '06:15', isha: '19:23' } });
+  assert.equal(days['2026-12-22'].fajr, '05:15');
+  assert.deepEqual(L.shiftDays({ '2026-12-22': { isha: '23:30' } }, 60),
+    { '2026-12-23': { isha: '00:30' } });
+  assert.equal(L.shiftDays(days, 0), days);
+});

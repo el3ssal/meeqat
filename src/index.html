@@ -48,8 +48,36 @@
       <p id="panel-message" class="panel-message" role="status"></p>
       <div class="panel-settings">
         <label class="panel-row">
+          <span>الأذان عند دخول الوقت</span>
+          <input id="chk-adhan" type="checkbox">
+        </label>
+        <div class="panel-row panel-prayers" role="group" aria-label="أذان كل صلاة">
+          <label><input type="checkbox" data-adhan-prayer="fajr"> الفجر (أذان الفجر)</label>
+          <label><input type="checkbox" data-adhan-prayer="dhuhr"> الظهر</label>
+          <label><input type="checkbox" data-adhan-prayer="asr"> العصر</label>
+          <label><input type="checkbox" data-adhan-prayer="maghrib"> المغرب</label>
+          <label><input type="checkbox" data-adhan-prayer="isha"> العشاء</label>
+        </div>
+        <label class="panel-row">
+          <span>مستوى صوت الأذان</span>
+          <input id="rng-adhan-volume" type="range" min="0" max="100" step="5">
+        </label>
+        <button id="btn-stop-adhan" type="button" class="panel-action" hidden>إيقاف الأذان</button>
+        <label class="panel-row">
+          <span>إشعار عند دخول وقت الصلاة</span>
+          <input id="chk-prayer-notification" type="checkbox">
+        </label>
+        <label class="panel-row">
           <span>تنبيه قبل الصلاة بربع ساعة</span>
           <input id="chk-reminder" type="checkbox">
+        </label>
+        <label class="panel-row">
+          <span>التوقيت الصيفي</span>
+          <select id="sel-dst-mode">
+            <option value="auto">تلقائي</option>
+            <option value="on">مفعّل</option>
+            <option value="off">معطّل</option>
+          </select>
         </label>
         <label class="panel-row">
           <span>حساب العصر</span>
@@ -68,7 +96,8 @@
          hidden. Checkmarks reflect real OS/tray state from Rust. -->
     <nav id="context-menu" class="context-menu" hidden aria-label="قائمة ميقات">
       <button type="button" data-action="toggle-widget"><span class="check"></span>إظهار/إخفاء الويدجيت</button>
-      <button type="button" data-action="location"><span class="check"></span>الموقع</button>
+      <button type="button" data-action="location"><span class="check"></span>الموقع والإعدادات</button>
+      <button type="button" data-action="stop-adhan" id="menu-stop-adhan" hidden><span class="check"></span>إيقاف الأذان</button>
       <button type="button" data-action="autostart"><span class="check" data-check="autostart"></span>التشغيل مع بدء النظام</button>
       <button type="button" data-action="tray"><span class="check" data-check="tray_visible"></span>إظهار أيقونة الشريط</button>
       <button type="button" data-action="quit"><span class="check"></span>إغلاق</button>

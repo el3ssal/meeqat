@@ -1,7 +1,7 @@
 mod aladhan;
 mod cache;
 
-use cache::{Cache, Location, Settings, Store};
+use cache::{AdhanPrayers, Cache, Location, Settings, Store};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -45,6 +45,11 @@ struct ShellState {
     tray_error: Option<String>,
     reminder_enabled: bool,
     asr_school: u32,
+    adhan_enabled: bool,
+    adhan_prayers: AdhanPrayers,
+    adhan_volume: f64,
+    prayer_notification_enabled: bool,
+    dst_mode: String,
 }
 
 #[derive(Serialize)]
@@ -259,6 +264,11 @@ fn shell_state(app: &tauri::AppHandle) -> ShellState {
         tray_error: settings.tray_error,
         reminder_enabled: settings.reminder_enabled,
         asr_school: settings.asr_school,
+        adhan_enabled: settings.adhan_enabled,
+        adhan_prayers: settings.adhan_prayers,
+        adhan_volume: settings.adhan_volume,
+        prayer_notification_enabled: settings.prayer_notification_enabled,
+        dst_mode: settings.dst_mode,
     }
 }
 
@@ -427,6 +437,139 @@ fn send_reminder(app: tauri::AppHandle, prayer: String, date_key: String) -> Res
     if let Err(e) = state
         .store
         .update_settings(|s| s.reminder_last = Some(dedupe))
+    {
+        log_save_failure("settings", &e);
+    }
+    Ok(true)
+}
+
+fn prayer_name_ar(prayer: &str) -> Option<&'static str> {
+    match prayer {
+        "fajr" => Some("الفجر"),
+        "dhuhr" => Some("الظهر"),
+        "asr" => Some("العصر"),
+        "maghrib" => Some("المغرب"),
+        "isha" => Some("العشاء"),
+        _ => None,
+    }
+}
+
+/// Adhan / at-prayer-notification / DST settings from the panel.
+/// One command so the panel saves atomically; permission is
+/// requested only when a notification feature is being enabled.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn set_alert_settings(
+    app: tauri::AppHandle,
+    adhan_enabled: bool,
+    adhan_prayers: AdhanPrayers,
+    adhan_volume: f64,
+    prayer_notification_enabled: bool,
+    dst_mode: String,
+) -> Result<ShellState, String> {
+    if dst_mode != "auto" && dst_mode != "on" && dst_mode != "off" {
+        return Err("invalid_dst_mode".into());
+    }
+    if prayer_notification_enabled {
+        let granted = app
+            .notification()
+            .request_permission()
+            .map(|s| s == tauri_plugin_notification::PermissionState::Granted)
+            .unwrap_or(false);
+        if !granted {
+            return Err("permission_denied".into());
+        }
+    }
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| {
+            s.adhan_enabled = adhan_enabled;
+            s.adhan_prayers = adhan_prayers;
+            s.adhan_volume = adhan_volume;
+            s.prayer_notification_enabled = prayer_notification_enabled;
+            s.dst_mode = dst_mode;
+        })
+        .map_err(|e| {
+            log_save_failure("settings", &e);
+            e
+        })?;
+    Ok(shell_state(&app))
+}
+
+/// Claim the adhan slot for a prayer/day: frontend timing
+/// (logic.js prayerDue, location tz + DST shift) asks Rust, which
+/// enforces master + per-prayer toggles and persisted dedupe
+/// BEFORE playback starts, so a restart mid-adhan never replays.
+/// Returns true only for the one caller that should play.
+#[tauri::command]
+fn claim_adhan(app: tauri::AppHandle, prayer: String, date_key: String) -> Result<bool, String> {
+    if prayer_name_ar(&prayer).is_none() {
+        return Err("invalid_prayer".into());
+    }
+    if !cache::valid_date_key(&date_key) {
+        return Err("invalid_date".into());
+    }
+    let dedupe = format!("{date_key}:{prayer}");
+    let state = app.state::<AppState>();
+    let settings = state.store.load_settings();
+    if !settings.adhan_enabled
+        || !settings.adhan_prayers.enabled(&prayer)
+        || settings.adhan_last.as_deref() == Some(&dedupe)
+    {
+        return Ok(false);
+    }
+    if let Err(e) = state.store.update_settings(|s| s.adhan_last = Some(dedupe)) {
+        log_save_failure("settings", &e);
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// At-prayer notification. When the adhan is playing (or about to),
+/// the body tells Ahmed a click stops it, and the registered
+/// "stop-adhan" action button does the same (setup registers the
+/// action type + on_action handler, which emits `stop-adhan` to
+/// the frontend). Plugin docs: on Windows a click is reported only
+/// while the toast is on screen, not from Action Center; macOS
+/// shows the action button. Nothing can force the OS to keep the
+/// toast visible for the whole adhan — tray menu, widget click,
+/// panel button and Esc are the always-available stop paths.
+#[tauri::command]
+fn send_prayer_notification(
+    app: tauri::AppHandle,
+    prayer: String,
+    date_key: String,
+    adhan_playing: bool,
+) -> Result<bool, String> {
+    let name = prayer_name_ar(&prayer).ok_or("invalid_prayer")?;
+    if !cache::valid_date_key(&date_key) {
+        return Err("invalid_date".into());
+    }
+    let dedupe = format!("{date_key}:{prayer}");
+    let state = app.state::<AppState>();
+    let settings = state.store.load_settings();
+    if !settings.prayer_notification_enabled
+        || settings.prayer_notification_last.as_deref() == Some(&dedupe)
+    {
+        return Ok(false);
+    }
+    let body = if adhan_playing {
+        format!("حان وقت صلاة {name} — اضغط لإيقاف الأذان")
+    } else {
+        format!("حان وقت صلاة {name}")
+    };
+    app.notification()
+        .builder()
+        .title("ميقات")
+        .body(body)
+        .action_type_id("adhan")
+        .extra("kind", "adhan")
+        .show()
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = state
+        .store
+        .update_settings(|s| s.prayer_notification_last = Some(dedupe))
     {
         log_save_failure("settings", &e);
     }
@@ -606,6 +749,39 @@ pub fn run() {
                 }
             }
 
+            // Notification stop-adhan action: button + body tap both
+            // stop playback (frontend listens for `stop-adhan`).
+            // Registered before any notification can be sent, or the
+            // plugin would not show/report actions at all.
+            {
+                let action = tauri_plugin_notification::ActionType::builder("adhan")
+                    .actions(vec![tauri_plugin_notification::Action::builder(
+                        "stop-adhan",
+                        "إيقاف الأذان",
+                    )
+                    .build()])
+                    .build();
+                if let Err(e) = handle.notification().register_action_types(vec![action]) {
+                    eprintln!("[meeqat] notification action registration failed: {e}");
+                }
+                let emit_handle = handle.clone();
+                if let Err(e) = handle.notification().on_action(move |performed| {
+                    let is_adhan = performed
+                        .notification()
+                        .map(|n| {
+                            n.extra().get("kind").and_then(|v| v.as_str()) == Some("adhan")
+                        })
+                        .unwrap_or(false);
+                    if performed.action_id() == "stop-adhan"
+                        || (performed.action_id() == "tap" && is_adhan)
+                    {
+                        let _ = emit_handle.emit("stop-adhan", ());
+                    }
+                }) {
+                    eprintln!("[meeqat] notification on_action failed: {e}");
+                }
+            }
+
             // Tray menu: show/hide, autostart + tray-icon toggles with
             // checkmarks reflecting real state, quit. Same Arabic
             // labels as the widget right-click menu.
@@ -630,8 +806,13 @@ pub fn run() {
                 settings.tray_visible,
                 None::<&str>,
             )?;
+            let stop_adhan =
+                MenuItem::with_id(app, "stop_adhan", "إيقاف الأذان", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "إغلاق", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle, &autostart_item, &tray_item, &quit])?;
+            let menu = Menu::with_items(
+                app,
+                &[&toggle, &stop_adhan, &autostart_item, &tray_item, &quit],
+            )?;
             {
                 let state = handle.state::<AppState>();
                 *state
@@ -660,6 +841,9 @@ pub fn run() {
                     "tray_visible" => {
                         let actual = shell_state(app).tray_visible;
                         apply_tray_visible(app, !actual);
+                    }
+                    "stop_adhan" => {
+                        let _ = app.emit("stop-adhan", ());
                     }
                     "quit" => quit_app(app),
                     _ => {}
@@ -735,6 +919,9 @@ pub fn run() {
             set_tray_visible,
             set_reminder_enabled,
             send_reminder,
+            set_alert_settings,
+            claim_adhan,
+            send_prayer_notification,
             set_asr_school,
             hide_widget,
             quit_widget

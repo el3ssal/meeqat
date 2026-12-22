@@ -116,8 +116,8 @@ pub struct Settings {
     #[serde(default)]
     pub tray_error: Option<String>,
     /// Opt-in reminder 15 minutes before each prayer (system
-    /// notification sound only, no adhan). Default OFF (Ahmed:
-    /// widget only, reminder only if he enables it).
+    /// notification sound only). Default OFF; separate from the
+    /// adhan + at-prayer notification (default ON).
     #[serde(default)]
     pub reminder_enabled: bool,
     /// Asr school: 0 standard (Egypt), 1 Hanafi.
@@ -126,6 +126,77 @@ pub struct Settings {
     /// Dedupe key of last sent reminder: "YYYY-MM-DD:prayer".
     #[serde(default)]
     pub reminder_last: Option<String>,
+    /// Full embedded adhan at prayer time. Default ON (Ahmed chose
+    /// «أذان كامل مضمّن في البرنامج + إشعارات» 22 Dec 2026); easy
+    /// off here, per prayer below, or stop while playing.
+    #[serde(default = "default_true")]
+    pub adhan_enabled: bool,
+    /// Per-prayer adhan toggles. Fajr is separate because its
+    /// recording differs («الصلاة خير من النوم»).
+    #[serde(default)]
+    pub adhan_prayers: AdhanPrayers,
+    /// Adhan volume 0.0..=1.0.
+    #[serde(default = "default_volume")]
+    pub adhan_volume: f64,
+    /// Notification at prayer time (with stop-adhan action).
+    /// Default ON with the adhan choice.
+    #[serde(default = "default_true")]
+    pub prayer_notification_enabled: bool,
+    /// DST override: "auto" | "on" | "off" (logic.js dstShiftMinutes).
+    #[serde(default = "default_dst_mode")]
+    pub dst_mode: String,
+    /// Dedupe keys, same shape as reminder_last.
+    #[serde(default)]
+    pub adhan_last: Option<String>,
+    #[serde(default)]
+    pub prayer_notification_last: Option<String>,
+}
+
+/// Per-prayer adhan toggles, all default ON.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct AdhanPrayers {
+    #[serde(default = "default_true")]
+    pub fajr: bool,
+    #[serde(default = "default_true")]
+    pub dhuhr: bool,
+    #[serde(default = "default_true")]
+    pub asr: bool,
+    #[serde(default = "default_true")]
+    pub maghrib: bool,
+    #[serde(default = "default_true")]
+    pub isha: bool,
+}
+
+impl Default for AdhanPrayers {
+    fn default() -> Self {
+        Self {
+            fajr: true,
+            dhuhr: true,
+            asr: true,
+            maghrib: true,
+            isha: true,
+        }
+    }
+}
+
+impl AdhanPrayers {
+    pub fn enabled(&self, prayer: &str) -> bool {
+        match prayer {
+            "fajr" => self.fajr,
+            "dhuhr" => self.dhuhr,
+            "asr" => self.asr,
+            "maghrib" => self.maghrib,
+            "isha" => self.isha,
+            _ => false,
+        }
+    }
+}
+
+fn default_volume() -> f64 {
+    0.8
+}
+fn default_dst_mode() -> String {
+    "auto".to_string()
 }
 
 impl Default for Settings {
@@ -140,6 +211,13 @@ impl Default for Settings {
             reminder_enabled: false,
             asr_school: 0,
             reminder_last: None,
+            adhan_enabled: true,
+            adhan_prayers: AdhanPrayers::default(),
+            adhan_volume: default_volume(),
+            prayer_notification_enabled: true,
+            dst_mode: default_dst_mode(),
+            adhan_last: None,
+            prayer_notification_last: None,
         }
     }
 }
@@ -160,10 +238,21 @@ impl Settings {
         if self.asr_school > 1 {
             self.asr_school = 0;
         }
-        self.reminder_last = self
-            .reminder_last
-            .take()
-            .filter(|k| k.len() <= 32 && !k.trim().is_empty());
+        for key in [
+            &mut self.reminder_last,
+            &mut self.adhan_last,
+            &mut self.prayer_notification_last,
+        ] {
+            *key = key.take().filter(|k| k.len() <= 32 && !k.trim().is_empty());
+        }
+        self.adhan_volume = if self.adhan_volume.is_finite() {
+            self.adhan_volume.clamp(0.0, 1.0)
+        } else {
+            default_volume()
+        };
+        if self.dst_mode != "on" && self.dst_mode != "off" {
+            self.dst_mode = default_dst_mode();
+        }
         self
     }
 }
@@ -205,8 +294,34 @@ pub fn parse_settings(raw: &str) -> Settings {
             .filter(|v| *v <= 1)
             .unwrap_or(0) as u32,
         reminder_last: string("reminder_last"),
+        adhan_enabled: not_false("adhan_enabled"),
+        adhan_prayers: parse_adhan_prayers(get("adhan_prayers")),
+        adhan_volume: get("adhan_volume")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(default_volume),
+        prayer_notification_enabled: not_false("prayer_notification_enabled"),
+        dst_mode: string("dst_mode").unwrap_or_else(default_dst_mode),
+        adhan_last: string("adhan_last"),
+        prayer_notification_last: string("prayer_notification_last"),
     }
     .clean()
+}
+
+fn parse_adhan_prayers(raw: Option<&serde_json::Value>) -> AdhanPrayers {
+    let not_false = |key: &str| {
+        !matches!(
+            raw.and_then(|v| v.get(key)),
+            Some(serde_json::Value::Bool(false))
+        )
+    };
+    AdhanPrayers {
+        fajr: not_false("fajr"),
+        dhuhr: not_false("dhuhr"),
+        asr: not_false("asr"),
+        maghrib: not_false("maghrib"),
+        isha: not_false("isha"),
+    }
 }
 
 /// "05:15" or Aladhan's "05:15 (EET)" -> minutes since midnight.
@@ -562,6 +677,25 @@ mod tests {
         let s = parse_settings(r#"{"reminder_enabled":true,"asr_school":7}"#);
         assert!(s.reminder_enabled);
         assert_eq!(s.asr_school, 0);
+    }
+
+    #[test]
+    fn settings_adhan_defaults_on_fajr_separate_dst_auto() {
+        let s = parse_settings("{}");
+        assert!(s.adhan_enabled);
+        assert!(s.adhan_prayers.fajr && s.adhan_prayers.isha);
+        assert_eq!(s.adhan_volume, 0.8);
+        assert!(s.prayer_notification_enabled);
+        assert_eq!(s.dst_mode, "auto");
+        let s = parse_settings(
+            r#"{"adhan_enabled":false,"adhan_prayers":{"fajr":false},"adhan_volume":5,"dst_mode":"off"}"#,
+        );
+        assert!(!s.adhan_enabled);
+        assert!(!s.adhan_prayers.fajr);
+        assert!(s.adhan_prayers.dhuhr);
+        assert_eq!(s.adhan_volume, 1.0);
+        assert_eq!(s.dst_mode, "off");
+        assert_eq!(parse_settings(r#"{"dst_mode":"junk"}"#).dst_mode, "auto");
     }
 
     #[test]
