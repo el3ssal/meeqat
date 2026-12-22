@@ -49,7 +49,13 @@ and a live `HH:MM:SS` countdown to the next prayer.
   month of prayer times and caches them locally, so it keeps working fully
   offline for the upcoming days.
 - **Calculation method** — Egyptian General Authority of Survey
-  (Aladhan `method=5`).
+  (Aladhan `method=5`). Asr calculation defaults to the standard
+  (Egypt) school and can be switched to Hanafi in the location panel;
+  changing it refetches times (needs internet once).
+- **No adhan, no notifications by default** — Meeqat is just a widget.
+  The one exception is opt-in: a system notification 15 minutes
+  before each prayer (system sound only), off unless you enable it
+  in the location panel.
 
 ## Data & privacy
 

@@ -19,7 +19,8 @@
     timezone: 'Africa/Cairo',
     scale: 1,
     // Real autostart/tray state from Rust (dev path: local defaults).
-    shell: { autostart: true, tray_visible: true, autostart_error: null, tray_error: null }
+    shell: { autostart: true, tray_visible: true, autostart_error: null, tray_error: null,
+      reminder_enabled: false, asr_school: 0 }
   };
 
   var el = {};
@@ -28,6 +29,7 @@
    'grip', 'panel', 'btn-panel-close', 'panel-current-label',
    'btn-current-location', 'input-city', 'input-country', 'btn-search',
    'panel-message', 'panel-shell-status', 'context-menu',
+   'chk-reminder', 'sel-asr-school',
    'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
 
 
@@ -123,7 +125,9 @@
       try {
         localStorage.setItem('meeqat-settings', JSON.stringify({
           scale: state.scale,
-          autostart: state.shell.autostart, tray_visible: state.shell.tray_visible
+          autostart: state.shell.autostart, tray_visible: state.shell.tray_visible,
+          reminder_enabled: state.shell.reminder_enabled,
+          asr_school: state.shell.asr_school
         }));
       } catch (e) { /* dev path only */ }
     }
@@ -151,8 +155,11 @@
     var n = S.normalizeSettings(payload || {});
     state.shell = {
       autostart: n.autostart, tray_visible: n.tray_visible,
-      autostart_error: n.autostart_error, tray_error: n.tray_error
+      autostart_error: n.autostart_error, tray_error: n.tray_error,
+      reminder_enabled: n.reminder_enabled, asr_school: n.asr_school
     };
+    el['chk-reminder'].checked = n.reminder_enabled;
+    el['sel-asr-school'].value = String(n.asr_school);
     renderShell();
   }
   // Re-query real state from Rust every time a menu/panel opens, so
@@ -235,6 +242,18 @@
     }).then(function (ok) { setSyncing(false); return ok; });
   }
 
+  // 15-minute reminder: timing from cached times + location tz
+  // (now() is zoned); Rust enforces opt-in + persisted dedupe.
+  var reminderSent = {};
+  function checkReminder() {
+    if (!invoke || !state.shell.reminder_enabled) return;
+    var due = L.reminderDue(state.days, now());
+    if (!due || reminderSent[due.dedupeKey]) return;
+    reminderSent[due.dedupeKey] = true;
+    invoke('send_reminder', { prayer: due.prayer, dateKey: due.dateKey })
+      .catch(function () {});
+  }
+
   function wireEvents() {
     el['btn-location'].addEventListener('click', openPanel);
     [el['input-city'], el['input-country']].forEach(function (input) {
@@ -243,6 +262,45 @@
       });
     });
     el['btn-panel-close'].addEventListener('click', closePanel);
+    el['chk-reminder'].addEventListener('change', function () {
+      var enabled = el['chk-reminder'].checked;
+      if (!invoke) { // dev path
+        state.shell.reminder_enabled = enabled;
+        persistSettings();
+        return;
+      }
+      invoke('set_reminder_enabled', { enabled: enabled })
+        .then(applyShell)
+        .catch(function () {
+          el['chk-reminder'].checked = state.shell.reminder_enabled;
+          setPanelMessage('مش قادر أفعّل التنبيه، اتأكد من إعدادات إشعارات النظام');
+        });
+    });
+    el['sel-asr-school'].addEventListener('change', function () {
+      var school = Number(el['sel-asr-school'].value) === 1 ? 1 : 0;
+      if (!invoke) { // dev path: no refetch possible
+        state.shell.asr_school = school;
+        persistSettings();
+        return;
+      }
+      var n = now();
+      setSyncing(true);
+      invoke('set_asr_school', {
+        school: school, year: n.getFullYear(), month: n.getMonth() + 1
+      }).then(function (result) {
+        state.days = result.days;
+        state.locationLabel = result.location_label;
+        if (result.timezone) state.timezone = result.timezone;
+        state.shell.asr_school = school;
+        render();
+        setPanelMessage('');
+      }).catch(function (err) {
+        el['sel-asr-school'].value = String(state.shell.asr_school);
+        if (err !== 'superseded') {
+          setPanelMessage('محتاج نت عشان أغيّر حساب العصر');
+        }
+      }).then(function () { setSyncing(false); });
+    });
     el['btn-search'].addEventListener('click', function () {
       var city = el['input-city'].value.trim();
       var country = el['input-country'].value.trim();
@@ -382,6 +440,10 @@
         if (!params.get('scale')) state.scale = saved.scale;
         state.shell.autostart = saved.autostart;
         state.shell.tray_visible = saved.tray_visible;
+        state.shell.reminder_enabled = saved.reminder_enabled;
+        state.shell.asr_school = saved.asr_school;
+        el['chk-reminder'].checked = saved.reminder_enabled;
+        el['sel-asr-school'].value = String(saved.asr_school);
       } catch (e) { /* ignore */ }
       state.days = L.fallbackDays(now());
       ready = Promise.resolve();
@@ -407,6 +469,7 @@
         openContextMenu(r.left + r.width / 2, r.top + 24);
       }
       setInterval(render, 1000); // countdown ticks every second, always
+      setInterval(checkReminder, 1000);
       if (invoke) {
         // Periodic refresh: hourly + on location-date change, so an
         // always-on widget never dies when its cache window passes.

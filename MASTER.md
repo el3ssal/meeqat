@@ -18,6 +18,23 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 - **Countdown logic in ONE place: `src/logic.js`** (pure, DOM-free, Node
   tests). Rust owns fetch/cache/validation/window/tray. No duplicated
   algorithm.
+- **Ahmed decisions 22 Dec 2026 (reminder/madhab)**: NO adhan sound,
+  NO general notifications — widget only. One opt-in exception:
+  system notification 15 min before each of the five prayers (not
+  sunrise), system sound only, DEFAULT OFF, toggle in location panel
+  («تنبيه قبل الصلاة بربع ساعة»). Timing in `logic.js reminderDue`
+  (fires only inside the 15th minute, never late), from cached times
+  + location timezone; Rust `send_reminder` enforces opt-in and
+  persisted per-prayer/day dedupe (`settings.reminder_last`).
+  `tauri-plugin-notification` 2.8.1, Rust-side only (no capability
+  permissions granted); permission requested only on enable (desktop
+  plugin always grants, no OS prompt). OS delivery/sound unverified
+  until Ahmed's PC test. Asr school setting («حساب العصر»):
+  default 0 standard/Shafi'i = Egypt (`method=5&school=0`), 1 Hanafi
+  selectable; persisted, sent on every API request, stored in cache
+  meta (`cache.school`) — wrong-school cache is never shown as
+  current; changing refetches first and only then persists, so an
+  offline change keeps the old consistent setting/cache pair.
 - **Data**: Aladhan API, `method=5` (Egyptian General Authority). Rust
   fetches current + next month (`calendarByCity`; coordinates use
   `/v1/calendar/{y}/{m}` with lat/long — the public API has no

@@ -45,3 +45,15 @@ test('error strings pass through, empty/non-string become null', () => {
   assert.equal(s.autostart_error, 'registry denied');
   assert.equal(s.tray_error, null);
 });
+
+test('reminder default off, asr school default standard (Egypt)', () => {
+  const s = normalizeSettings({});
+  assert.equal(s.reminder_enabled, false);
+  assert.equal(s.asr_school, 0);
+  const on = normalizeSettings({ reminder_enabled: true, asr_school: 1 });
+  assert.equal(on.reminder_enabled, true);
+  assert.equal(on.asr_school, 1);
+  const junk = normalizeSettings({ reminder_enabled: 'yes', asr_school: 7 });
+  assert.equal(junk.reminder_enabled, false);
+  assert.equal(junk.asr_school, 0);
+});

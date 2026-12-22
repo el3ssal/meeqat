@@ -20,7 +20,9 @@
       autostart_error: typeof s.autostart_error === 'string' && s.autostart_error
         ? s.autostart_error : null,
       tray_error: typeof s.tray_error === 'string' && s.tray_error
-        ? s.tray_error : null
+        ? s.tray_error : null,
+      reminder_enabled: s.reminder_enabled === true,
+      asr_school: s.asr_school === 1 ? 1 : 0
     };
   }
 

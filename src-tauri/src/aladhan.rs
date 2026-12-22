@@ -61,10 +61,11 @@ struct ApiGregorian {
     date: String,
 }
 
-pub fn month_url(location: &Location, year: i32, month: u32) -> String {
+pub fn month_url(location: &Location, year: i32, month: u32, school: u32) -> String {
+    let school = if school == 1 { 1 } else { 0 };
     match location {
         Location::City { city, country } => format!(
-            "{HOST}/v1/calendarByCity/{year}/{month}?city={}&country={}&method={METHOD}",
+            "{HOST}/v1/calendarByCity/{year}/{month}?city={}&country={}&method={METHOD}&school={school}",
             url_encode(city.trim()),
             url_encode(country.trim())
         ),
@@ -72,7 +73,7 @@ pub fn month_url(location: &Location, year: i32, month: u32) -> String {
         // with latitude/longitude query params (there is no
         // "calendarByCoordinates" path in the public API).
         Location::Coords { latitude, longitude } => format!(
-            "{HOST}/v1/calendar/{year}/{month}?latitude={latitude}&longitude={longitude}&method={METHOD}"
+            "{HOST}/v1/calendar/{year}/{month}?latitude={latitude}&longitude={longitude}&method={METHOD}&school={school}"
         ),
     }
 }
@@ -172,7 +173,13 @@ fn client() -> Result<reqwest::Client, String> {
 /// Download current + next month and build a validated cache.
 /// Err("offline") for network failures, Err("not_found") for HTTP 4xx,
 /// Err("bad_response") for anything unparseable/invalid.
-pub async fn fetch_cache(location: &Location, year: i32, month: u32) -> Result<Cache, String> {
+pub async fn fetch_cache(
+    location: &Location,
+    year: i32,
+    month: u32,
+    school: u32,
+) -> Result<Cache, String> {
+    let school = if school == 1 { 1 } else { 0 };
     location.validate()?;
     if !(1..=12).contains(&month) || !(2000..=2100).contains(&year) {
         return Err("invalid_location".into());
@@ -186,7 +193,7 @@ pub async fn fetch_cache(location: &Location, year: i32, month: u32) -> Result<C
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
     for (y, m) in [(year, month), (next_year, next_month)] {
-        let url = month_url(location, y, m);
+        let url = month_url(location, y, m, school);
         let resp = client
             .get(&url)
             .send()
@@ -234,6 +241,7 @@ pub async fn fetch_cache(location: &Location, year: i32, month: u32) -> Result<C
     Ok(Cache {
         location: location.clone(),
         method: METHOD,
+        school,
         timezone,
         fetched_at_unix,
         days,
@@ -282,14 +290,17 @@ mod tests {
             city: "Benha City".into(),
             country: "Egypt".into(),
         };
-        let url = month_url(&city, 2026, 12);
+        let url = month_url(&city, 2026, 12, 0);
         assert!(url.starts_with("https://api.aladhan.com/v1/calendarByCity/2026/12?"));
         assert!(url.contains("city=Benha%20City"));
-        assert!(url.ends_with("method=5"));
+        assert!(url.ends_with("method=5&school=0"));
+        assert!(month_url(&city, 2026, 12, 1).ends_with("method=5&school=1"));
+        // Junk school normalizes to standard.
+        assert!(month_url(&city, 2026, 12, 9).ends_with("school=0"));
         let coords = Location::Coords {
             latitude: 30.46,
             longitude: 31.18,
         };
-        assert!(month_url(&coords, 2026, 12).contains("/v1/calendar/2026/12?latitude=30.46"));
+        assert!(month_url(&coords, 2026, 12, 0).contains("/v1/calendar/2026/12?latitude=30.46"));
     }
 }

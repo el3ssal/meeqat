@@ -46,6 +46,19 @@
         <button id="btn-search" type="button" class="panel-action">بحث</button>
       </div>
       <p id="panel-message" class="panel-message" role="status"></p>
+      <div class="panel-settings">
+        <label class="panel-row">
+          <span>تنبيه قبل الصلاة بربع ساعة</span>
+          <input id="chk-reminder" type="checkbox">
+        </label>
+        <label class="panel-row">
+          <span>حساب العصر</span>
+          <select id="sel-asr-school">
+            <option value="0">القياسي (مصر)</option>
+            <option value="1">الحنفي</option>
+          </select>
+        </label>
+      </div>
       <!-- Shell state (autostart / tray) lives in the panel only,
            never as a status sentence on the widget face. -->
       <p id="panel-shell-status" class="panel-shell"></p>

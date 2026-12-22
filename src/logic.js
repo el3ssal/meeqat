@@ -137,6 +137,18 @@
     return days;
   }
 
+  // Reminder due? Next prayer (never sunrise) in (14:00, 15:00]
+  // minutes: fires once inside that minute, never late with a wrong
+  // "15 minutes" claim. Returns {prayer, dateKey, dedupeKey} or null.
+  // Caller dedupes by dedupeKey (Rust also persists it).
+  function reminderDue(days, now) {
+    var st = computeState(days, now);
+    if (!st) return null;
+    if (st.secondsLeft > 900 || st.secondsLeft <= 840) return null;
+    var dk = dateKey(st.isTomorrow ? addDays(now, 1) : now);
+    return { prayer: st.nextKey, dateKey: dk, dedupeKey: dk + ':' + st.nextKey };
+  }
+
   var api = {
     PRAYERS: PRAYERS, NAMES_AR: NAMES_AR,
     FALLBACK_TODAY: FALLBACK_TODAY, FALLBACK_TOMORROW_FAJR: FALLBACK_TOMORROW_FAJR,
@@ -144,7 +156,8 @@
     parseTimeToMinutes: parseTimeToMinutes, format12h: format12h,
     formatCountdown: formatCountdown, splitCountdown: splitCountdown,
     dayIsValid: dayIsValid,
-    computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow
+    computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow,
+    reminderDue: reminderDue
   };
   global.PrayerLogic = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

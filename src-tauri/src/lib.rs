@@ -11,6 +11,7 @@ use tauri::{
     Emitter, Manager, PhysicalPosition, Position, State, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_notification::NotificationExt as _;
 
 struct AppState {
     store: Store,
@@ -42,6 +43,8 @@ struct ShellState {
     tray_visible: bool,
     autostart_error: Option<String>,
     tray_error: Option<String>,
+    reminder_enabled: bool,
+    asr_school: u32,
 }
 
 #[derive(Serialize)]
@@ -113,12 +116,13 @@ async fn load_state(
     let settings = state.store.load_settings();
     let generation = state.generation.load(std::sync::atomic::Ordering::SeqCst);
     if let Some(cached) = state.store.load_cache() {
-        if cached.days.contains_key(&today) {
+        if cached.days.contains_key(&today) && cached.school == settings.asr_school {
             // Usable offline. Refresh in background; notify frontend.
             let location = cached.location.clone();
+            let school = settings.asr_school;
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Ok(fresh) = aladhan::fetch_cache(&location, year, month).await {
+                if let Ok(fresh) = aladhan::fetch_cache(&location, year, month, school).await {
                     // A location change during the refresh wins.
                     let current = handle.state::<AppState>();
                     if save_cache_guarded(&current, generation, &fresh) {
@@ -137,7 +141,9 @@ async fn load_state(
         }
         // Cache expired for today: try live, else hand back the stale cache
         // (frontend renders dashes rather than invented times).
-        if let Ok(fresh) = aladhan::fetch_cache(&cached.location, year, month).await {
+        if let Ok(fresh) =
+            aladhan::fetch_cache(&cached.location, year, month, settings.asr_school).await
+        {
             if save_cache_guarded(&state, generation, &fresh) {
                 return Ok(payload(&fresh, &settings, "live"));
             }
@@ -147,10 +153,21 @@ async fn load_state(
             }
             return Ok(payload(&fresh, &settings, "live"));
         }
-        return Ok(payload(&cached, &settings, "cache"));
+        if cached.school == settings.asr_school {
+            return Ok(payload(&cached, &settings, "cache"));
+        }
+        // Wrong-school cache + offline: empty days -> frontend dashes/
+        // fallback, never wrong-madhab Asr shown as current.
+        return Ok(StatePayload {
+            days: BTreeMap::new(),
+            location_label: cached.location.label(),
+            timezone: cached.timezone.clone(),
+            scale: settings.scale,
+            source: "fallback".into(),
+        });
     }
     // First run: default Benha, silently.
-    match aladhan::fetch_cache(&default_location(), year, month).await {
+    match aladhan::fetch_cache(&default_location(), year, month, settings.asr_school).await {
         Ok(fresh) => {
             if save_cache_guarded(&state, generation, &fresh) {
                 Ok(payload(&fresh, &settings, "live"))
@@ -193,7 +210,8 @@ async fn sync_location(
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1
     };
-    let fresh = aladhan::fetch_cache(&location, year, month).await?;
+    let school = state.store.load_settings().asr_school;
+    let fresh = aladhan::fetch_cache(&location, year, month, school).await?;
     if !save_cache_guarded(&state, generation, &fresh) {
         // A newer location change superseded this one while fetching;
         // its sync owns the cache and the UI update.
@@ -228,14 +246,19 @@ fn shell_state(app: &tauri::AppHandle) -> ShellState {
         }
         Err(e) => (settings.autostart, Some(e.to_string())),
     };
+    // Bind before constructing: a mutex-guard temporary in a struct
+    // field lives to end of block, past `state` (E0597, CI 51153973838).
+    let tray_visible = *state
+        .tray_actual
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     ShellState {
         autostart,
-        tray_visible: *state
-            .tray_actual
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        tray_visible,
         autostart_error,
         tray_error: settings.tray_error,
+        reminder_enabled: settings.reminder_enabled,
+        asr_school: settings.asr_school,
     }
 }
 
@@ -345,6 +368,113 @@ fn set_tray_visible(app: tauri::AppHandle, visible: bool) -> ShellState {
     apply_tray_visible(&app, visible)
 }
 
+/// Reminder toggle (opt-in, default off). Permission is requested
+/// ONLY when enabling. Desktop plugin always grants (no OS prompt on
+/// Windows/macOS); actual delivery/sound is OS-controlled and
+/// unverified until Ahmed's PC test.
+#[tauri::command]
+fn set_reminder_enabled(app: tauri::AppHandle, enabled: bool) -> Result<ShellState, String> {
+    if enabled {
+        let granted = app
+            .notification()
+            .request_permission()
+            .map(|s| s == tauri_plugin_notification::PermissionState::Granted)
+            .unwrap_or(false);
+        if !granted {
+            return Err("permission_denied".into());
+        }
+    }
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| s.reminder_enabled = enabled)
+        .map_err(|e| {
+            log_save_failure("settings", &e);
+            e
+        })?;
+    Ok(shell_state(&app))
+}
+
+/// Send the 15-minute reminder. Frontend decides timing from cached
+/// times + location timezone (logic.js reminderDue); Rust validates
+/// the prayer, enforces opt-in, and dedupes per prayer/day via
+/// persisted settings.reminder_last (survives restart).
+#[tauri::command]
+fn send_reminder(app: tauri::AppHandle, prayer: String, date_key: String) -> Result<bool, String> {
+    let name = match prayer.as_str() {
+        "fajr" => "الفجر",
+        "dhuhr" => "الظهر",
+        "asr" => "العصر",
+        "maghrib" => "المغرب",
+        "isha" => "العشاء",
+        _ => return Err("invalid_prayer".into()),
+    };
+    if !cache::valid_date_key(&date_key) {
+        return Err("invalid_date".into());
+    }
+    let dedupe = format!("{date_key}:{prayer}");
+    let state = app.state::<AppState>();
+    let settings = state.store.load_settings();
+    if !settings.reminder_enabled || settings.reminder_last.as_deref() == Some(&dedupe) {
+        return Ok(false);
+    }
+    app.notification()
+        .builder()
+        .title("ميقات")
+        .body(format!("صلاة {name} بعد 15 دقيقة"))
+        .show()
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = state
+        .store
+        .update_settings(|s| s.reminder_last = Some(dedupe))
+    {
+        log_save_failure("settings", &e);
+    }
+    Ok(true)
+}
+
+/// Change Asr school: refetch current location with the new school
+/// FIRST; setting + cache only change on success, so offline failure
+/// keeps the old (consistent) setting/cache pair.
+#[tauri::command]
+async fn set_asr_school(
+    state: State<'_, AppState>,
+    school: u32,
+    year: i32,
+    month: u32,
+) -> Result<StatePayload, String> {
+    if school > 1 {
+        return Err("invalid_school".into());
+    }
+    let location = state
+        .store
+        .load_cache()
+        .map(|c| c.location)
+        .unwrap_or_else(default_location);
+    let generation = {
+        let _guard = state
+            .cache_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    };
+    let fresh = aladhan::fetch_cache(&location, year, month, school).await?;
+    if !save_cache_guarded(&state, generation, &fresh) {
+        return Err("superseded".into());
+    }
+    let settings = state
+        .store
+        .update_settings(|s| s.asr_school = school)
+        .map_err(|e| {
+            log_save_failure("settings", &e);
+            e
+        })?;
+    Ok(payload(&fresh, &settings, "live"))
+}
+
 fn show_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         // Unminimize + focus so a tray/second-launch show is never
@@ -401,6 +531,9 @@ pub fn run() {
         // granted). macOS uses the builder default: LaunchAgent plist.
         // app_name is the entry name shown in Windows Startup settings /
         // Task Manager.
+        // Rust-side only: frontend calls our own commands, so no
+        // notification capability permissions are granted.
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("Meeqat")
@@ -600,6 +733,9 @@ pub fn run() {
             get_shell_state,
             set_autostart,
             set_tray_visible,
+            set_reminder_enabled,
+            send_reminder,
+            set_asr_school,
             hide_widget,
             quit_widget
         ])

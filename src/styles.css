@@ -134,7 +134,7 @@ html, body {
   background: linear-gradient(168deg, #1c2839 0%, #17212f 55%, #151e2b 100%);
   border-radius: calc(30 * var(--u));
   padding: calc(16 * var(--u));
-  display: flex; flex-direction: column; gap: calc(8 * var(--u));
+  display: flex; flex-direction: column; gap: calc(6 * var(--u));
   font-size: calc(17 * var(--u));
   overflow-y: auto;
 }
@@ -160,6 +160,17 @@ html, body {
 .panel-search input::placeholder { color: var(--grey); }
 .panel-message { color: var(--coral); font-size: 0.98em; min-height: 1.15em; }
 .panel-shell { color: var(--grey); font-size: 0.88em; line-height: 1.5; }
+.panel-settings { display: flex; flex-direction: column; gap: calc(8 * var(--u)); }
+.panel-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px; padding: calc(7 * var(--u)) 22px; cursor: pointer;
+}
+.panel-row input[type="checkbox"] { width: 1.15em; height: 1.15em; accent-color: var(--coral); cursor: pointer; }
+.panel-row select {
+  background: var(--pill); color: #fff; border: 0; border-radius: 999px;
+  padding: 4px 14px; font: inherit; cursor: pointer;
+}
 .panel-shell .shell-error { color: var(--coral); }
 /* ---- Right-click context menu ---- */
 .context-menu {
@@ -180,3 +191,4 @@ html, body {
 .context-menu .check { width: 1.1em; flex: none; color: var(--coral); font-weight: 700; }
 .menu-error { color: var(--coral); font-size: 0.85em; padding: 4px 10px; overflow-wrap: anywhere; }
 .menu-error:empty { display: none; }
+.panel-message:empty { display: none; }

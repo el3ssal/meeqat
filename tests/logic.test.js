@@ -106,3 +106,22 @@ test('zonedNow converts to location wall time', () => {
   assert.equal(L.zonedNow(instant, 'Not/AZone'), instant);
   assert.equal(L.zonedNow(instant, ''), instant);
 });
+
+test('reminderDue: fires only inside the 15th minute before a prayer', () => {
+  const { reminderDue } = require('../src/logic.js');
+  const days = { '2026-12-22': { fajr: '05:15', sunrise: '06:48', dhuhr: '11:54', asr: '14:41', maghrib: '16:59', isha: '18:23' },
+                 '2026-12-23': { fajr: '05:16', sunrise: '06:49', dhuhr: '11:55', asr: '14:42', maghrib: '17:00', isha: '18:24' } };
+  // Asr 14:41 -> due at 14:26:00..14:26:59
+  assert.equal(reminderDue(days, new Date(2026, 11, 22, 14, 25, 59)), null);
+  const due = reminderDue(days, new Date(2026, 11, 22, 14, 26, 30));
+  assert.equal(due.prayer, 'asr');
+  assert.equal(due.dedupeKey, '2026-12-22:asr');
+  assert.equal(reminderDue(days, new Date(2026, 11, 22, 14, 27, 0)), null); // never late
+  // Sunrise never reminds: 06:33 is 15 min before sunrise, next prayer Dhuhr far away
+  assert.equal(reminderDue(days, new Date(2026, 11, 22, 6, 33, 0)), null);
+  // Tomorrow Fajr after Isha
+  const f = reminderDue(days, new Date(2026, 11, 23, 5, 1, 0));
+  assert.equal(f.prayer, 'fajr');
+  assert.equal(f.dedupeKey, '2026-12-23:fajr');
+  assert.equal(reminderDue(null, new Date()), null);
+});

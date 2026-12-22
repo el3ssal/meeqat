@@ -66,6 +66,11 @@ impl Location {
 pub struct Cache {
     pub location: Location,
     pub method: u32,
+    /// Aladhan Asr school: 0 = standard (Shafi'i, Egypt default),
+    /// 1 = Hanafi. Part of cache identity: a cache fetched with a
+    /// different school than the setting is invalid for display.
+    #[serde(default)]
+    pub school: u32,
     /// IANA timezone of the location (prayer times are location-local).
     #[serde(default)]
     pub timezone: String,
@@ -110,6 +115,17 @@ pub struct Settings {
     /// Last tray show/hide failure, same surfacing as above.
     #[serde(default)]
     pub tray_error: Option<String>,
+    /// Opt-in reminder 15 minutes before each prayer (system
+    /// notification sound only, no adhan). Default OFF (Ahmed:
+    /// widget only, reminder only if he enables it).
+    #[serde(default)]
+    pub reminder_enabled: bool,
+    /// Asr school: 0 standard (Egypt), 1 Hanafi.
+    #[serde(default)]
+    pub asr_school: u32,
+    /// Dedupe key of last sent reminder: "YYYY-MM-DD:prayer".
+    #[serde(default)]
+    pub reminder_last: Option<String>,
 }
 
 impl Default for Settings {
@@ -121,6 +137,9 @@ impl Default for Settings {
             tray_visible: true,
             autostart_error: None,
             tray_error: None,
+            reminder_enabled: false,
+            asr_school: 0,
+            reminder_last: None,
         }
     }
 }
@@ -138,6 +157,13 @@ impl Settings {
                 .map(|e| e.chars().take(300).collect::<String>())
                 .filter(|e| !e.trim().is_empty());
         }
+        if self.asr_school > 1 {
+            self.asr_school = 0;
+        }
+        self.reminder_last = self
+            .reminder_last
+            .take()
+            .filter(|k| k.len() <= 32 && !k.trim().is_empty());
         self
     }
 }
@@ -173,6 +199,12 @@ pub fn parse_settings(raw: &str) -> Settings {
         tray_visible: not_false("tray_visible"),
         autostart_error: string("autostart_error"),
         tray_error: string("tray_error"),
+        reminder_enabled: matches!(get("reminder_enabled"), Some(serde_json::Value::Bool(true))),
+        asr_school: get("asr_school")
+            .and_then(|v| v.as_u64())
+            .filter(|v| *v <= 1)
+            .unwrap_or(0) as u32,
+        reminder_last: string("reminder_last"),
     }
     .clean()
 }
@@ -231,6 +263,7 @@ pub fn valid_timezone(tz: &str) -> bool {
 
 pub fn cache_is_valid(cache: &Cache) -> bool {
     cache.method == 5
+        && cache.school <= 1
         && valid_timezone(&cache.timezone)
         && cache.location.validate().is_ok()
         && !cache.days.is_empty()
@@ -392,6 +425,7 @@ mod tests {
                 country: "Egypt".into(),
             },
             method: 5,
+            school: 0,
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 0,
             days: days.clone(),
@@ -430,6 +464,7 @@ mod tests {
                 country: "Egypt".into(),
             },
             method: 5,
+            school: 0,
             timezone: String::new(),
             fetched_at_unix: 0,
             days,
@@ -490,6 +525,7 @@ mod tests {
                 country: "Egypt".into(),
             },
             method: 5,
+            school: 0,
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 1,
             days,
@@ -512,6 +548,20 @@ mod tests {
         assert!(s.tray_visible);
         assert_eq!(s.autostart_error, None);
         assert_eq!(s.tray_error, None);
+    }
+
+    #[test]
+    fn settings_reminder_default_off_and_school_default_standard() {
+        let s = parse_settings("{}");
+        assert!(!s.reminder_enabled);
+        assert_eq!(s.asr_school, 0);
+        let s = parse_settings(r#"{"reminder_enabled":true,"asr_school":1}"#);
+        assert!(s.reminder_enabled);
+        assert_eq!(s.asr_school, 1);
+        // Junk school falls back to standard, reminder opt-in survives.
+        let s = parse_settings(r#"{"reminder_enabled":true,"asr_school":7}"#);
+        assert!(s.reminder_enabled);
+        assert_eq!(s.asr_school, 0);
     }
 
     #[test]
