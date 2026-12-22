@@ -9,6 +9,7 @@
 (function () {
   var L = window.PrayerLogic;
   var S = window.MeeqatSettings;
+  var I = window.MeeqatI18n;
   var tauri = window.__TAURI__ || null;
   var invoke = tauri && tauri.core ? tauri.core.invoke : null;
   var params = invoke ? new URLSearchParams() : new URLSearchParams(location.search); // dev params, browser only
@@ -23,7 +24,10 @@
       reminder_enabled: false, asr_school: 0,
       adhan_enabled: true,
       adhan_prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
-      adhan_volume: 0.8, prayer_notification_enabled: true, dst_mode: 'auto' }
+      adhan_volume: 0.8, prayer_notification_enabled: true, dst_mode: 'auto',
+      calc_method: null, language: 'ar',
+      offsets: { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
+      hijri_adjust: 0, muezzin: 'default', theme: 'dark', font_scale: 1 }
   };
 
   var el = {};
@@ -34,7 +38,9 @@
    'panel-message', 'panel-shell-status', 'context-menu',
    'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
    'btn-stop-adhan', 'chk-prayer-notification', 'sel-dst-mode',
-   'menu-stop-adhan',
+   'menu-stop-adhan', 'hijri-date', 'sel-language', 'sel-calc-method',
+   'sel-muezzin', 'sel-theme', 'rng-font-scale', 'sel-hijri-adjust',
+   'offset-rows', 'btn-reset-offsets',
    'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
 
 
@@ -54,8 +60,12 @@
   // moves everything together, immediately, with no refetch.
   function effectiveDays() {
     var shift = L.dstShiftMinutes(now(), state.timezone, state.shell.dst_mode);
-    return shift ? L.shiftDays(state.days, shift) : state.days;
+    var days = shift ? L.shiftDays(state.days, shift) : state.days;
+    return L.applyOffsets(days, state.shell.offsets);
   }
+  function lang() { return state.shell.language === 'en' ? 'en' : 'ar'; }
+  function t(key) { return I.t(lang(), key); }
+  function prayerName(key) { return I.NAMES[lang()][key]; }
 
   function buildRows() {
     [['col-right', ['fajr', 'sunrise', 'dhuhr']],
@@ -68,7 +78,7 @@
         row.dataset.key = key;
         var name = document.createElement('span');
         name.className = 'name';
-        name.textContent = L.NAMES_AR[key];
+        name.textContent = prayerName(key);
         var time = document.createElement('span');
         time.className = 'time';
         time.dir = 'ltr';
@@ -81,6 +91,8 @@
   }
 
   function render() {
+    el['hijri-date'].textContent =
+      I.hijriDate(now(), lang(), state.shell.hijri_adjust);
     var st = L.computeState(effectiveDays(), now());
     if (!st) {
       // No usable data (e.g. cache expired while offline): dash
@@ -95,7 +107,7 @@
       });
       return;
     }
-    var name = L.NAMES_AR[st.nextKey];
+    var name = prayerName(st.nextKey);
     el['wide-next-name'].textContent = name;
     var parts = L.splitCountdown(st.secondsLeft);
     el['count-main'].textContent = parts.main;
@@ -145,7 +157,11 @@
           adhan_prayers: state.shell.adhan_prayers,
           adhan_volume: state.shell.adhan_volume,
           prayer_notification_enabled: state.shell.prayer_notification_enabled,
-          dst_mode: state.shell.dst_mode
+          dst_mode: state.shell.dst_mode,
+          calc_method: state.shell.calc_method, language: state.shell.language,
+          offsets: state.shell.offsets, hijri_adjust: state.shell.hijri_adjust,
+          muezzin: state.shell.muezzin, theme: state.shell.theme,
+          font_scale: state.shell.font_scale
         }));
       } catch (e) { /* dev path only */ }
     }
@@ -157,15 +173,16 @@
       span.textContent = state.shell[span.dataset.check] ? '✓' : '';
     });
     var err = state.shell.autostart_error || state.shell.tray_error;
-    el['menu-error'].textContent = err ? 'حصلت مشكلة: ' + err : '';
-    var line = 'التشغيل مع بدء النظام: ' + (state.shell.autostart ? 'مفعّل' : 'غير مفعّل')
-      + ' · أيقونة الشريط: ' + (state.shell.tray_visible ? 'ظاهرة' : 'مخفية');
+    el['menu-error'].textContent = err ? t('problem') + err : '';
+    var line = t('shellLine')
+      .replace('{a}', state.shell.autostart ? t('autostartOn') : t('autostartOff'))
+      .replace('{t}', state.shell.tray_visible ? t('trayShown') : t('trayHidden'));
     el['panel-shell-status'].textContent = '';
     el['panel-shell-status'].appendChild(document.createTextNode(line));
     if (err) {
       var span = document.createElement('span');
       span.className = 'shell-error';
-      span.textContent = ' · حصلت مشكلة: ' + err;
+      span.textContent = ' · ' + t('problem') + err;
       el['panel-shell-status'].appendChild(span);
     }
   }
@@ -178,7 +195,10 @@
       adhan_enabled: n.adhan_enabled, adhan_prayers: n.adhan_prayers,
       adhan_volume: n.adhan_volume,
       prayer_notification_enabled: n.prayer_notification_enabled,
-      dst_mode: n.dst_mode
+      dst_mode: n.dst_mode, calc_method: n.calc_method,
+      language: n.language, offsets: n.offsets,
+      hijri_adjust: n.hijri_adjust, muezzin: n.muezzin,
+      theme: n.theme, font_scale: n.font_scale
     };
     el['chk-reminder'].checked = n.reminder_enabled;
     el['sel-asr-school'].value = String(n.asr_school);
@@ -189,10 +209,111 @@
     el['rng-adhan-volume'].value = String(Math.round(n.adhan_volume * 100));
     el['chk-prayer-notification'].checked = n.prayer_notification_enabled;
     el['sel-dst-mode'].value = n.dst_mode;
+    el['sel-language'].value = n.language;
+    el['sel-calc-method'].value = n.calc_method === null ? 'auto' : String(n.calc_method);
+    el['sel-muezzin'].value = n.muezzin;
+    el['sel-theme'].value = n.theme;
+    el['rng-font-scale'].value = String(Math.round(n.font_scale * 100));
+    el['sel-hijri-adjust'].value = String(n.hijri_adjust);
+    renderOffsets();
+    applyLanguage();
     if (adhanAudio) adhanAudio.volume = n.adhan_volume;
     render(); // DST mode may have changed the displayed times
     renderShell();
   }
+  function buildMethodOptions() {
+    var sel = el['sel-calc-method'];
+    sel.textContent = '';
+    var auto = document.createElement('option');
+    auto.value = 'auto'; auto.textContent = t('methodAuto');
+    sel.appendChild(auto);
+    I.METHODS.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = String(m.id); o.textContent = m[lang()];
+      sel.appendChild(o);
+    });
+    sel.value = state.shell.calc_method === null
+      ? 'auto' : String(state.shell.calc_method);
+  }
+  function buildMuezzinOptions() {
+    var sel = el['sel-muezzin'];
+    sel.textContent = '';
+    I.MUEZZINS.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m.id; o.textContent = m[lang()];
+      sel.appendChild(o);
+    });
+    sel.value = state.shell.muezzin;
+  }
+  function renderOffsets() {
+    var wrap = el['offset-rows'];
+    wrap.textContent = '';
+    ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'].forEach(function (key) {
+      var row = document.createElement('div');
+      row.className = 'offset-row';
+      var name = document.createElement('span');
+      name.textContent = prayerName(key);
+      var ctl = document.createElement('span');
+      ctl.className = 'offset-ctl';
+      var minus = document.createElement('button');
+      minus.type = 'button'; minus.textContent = '−';
+      minus.setAttribute('aria-label', '-1');
+      var val = document.createElement('span');
+      val.className = 'offset-val'; val.dir = 'ltr';
+      var v = state.shell.offsets[key] || 0;
+      val.textContent = (v > 0 ? '+' : '') + v + ' ' + t('minutes');
+      var plus = document.createElement('button');
+      plus.type = 'button'; plus.textContent = '+';
+      plus.setAttribute('aria-label', '+1');
+      minus.addEventListener('click', function () { changeOffset(key, -1); });
+      plus.addEventListener('click', function () { changeOffset(key, 1); });
+      ctl.appendChild(minus); ctl.appendChild(val); ctl.appendChild(plus);
+      row.appendChild(name); row.appendChild(ctl);
+      wrap.appendChild(row);
+    });
+  }
+  function changeOffset(key, delta) {
+    var next = Object.assign({}, state.shell.offsets);
+    next[key] = Math.min(30, Math.max(-30, (next[key] || 0) + delta));
+    state.shell.offsets = next;
+    renderOffsets(); render(); saveUiSettings();
+  }
+  function applyLanguage() {
+    var l = lang();
+    document.documentElement.lang = l;
+    document.documentElement.dir = l === 'en' ? 'ltr' : 'rtl';
+    document.body.dataset.theme = state.shell.theme;
+    document.documentElement.style.setProperty(
+      '--font-scale', String(state.shell.font_scale));
+    document.querySelectorAll('[data-i18n]').forEach(function (node) {
+      node.textContent = t(node.dataset.i18n);
+    });
+    document.querySelectorAll('[data-prayer-name]').forEach(function (node) {
+      node.textContent = prayerName(node.dataset.prayerName);
+    });
+    el.widget.setAttribute('aria-label', t('prayerTimes'));
+    el.panel.setAttribute('aria-label', t('chooseLocation'));
+    el['context-menu'].setAttribute('aria-label', t('menuLabel'));
+    el['btn-location'].title = t('location');
+    el['btn-location'].setAttribute('aria-label', t('location'));
+    el.grip.title = t('resize');
+    el['btn-panel-close'].setAttribute('aria-label', t('close'));
+    el['input-city'].placeholder = t('city');
+    el['input-country'].placeholder = t('country');
+    buildMethodOptions(); buildMuezzinOptions(); renderOffsets();
+    buildRows(); render(); renderShell();
+  }
+  function saveUiSettings() {
+    if (!invoke) { persistSettings(); applyLanguage(); return; }
+    invoke('set_ui_settings', {
+      language: state.shell.language, offsets: state.shell.offsets,
+      hijriAdjust: state.shell.hijri_adjust, muezzin: state.shell.muezzin,
+      theme: state.shell.theme, fontScale: state.shell.font_scale
+    }).then(applyShell).catch(function () {
+      refreshShell(); setPanelMessage(t('saveFailed'));
+    });
+  }
+
   // Re-query real state from Rust every time a menu/panel opens, so
   // checkmarks never drift from the OS registration / tray visibility.
   function refreshShell() {
@@ -231,7 +352,7 @@
   function openPanel() {
     el['panel-current-label'].textContent = state.locationLabel;
     setPanelMessage(params.get('msg') === 'offline'
-      ? 'محتاج نت أول مرة للموقع ده' : ''); // dev screenshot state
+      ? t('needNetFirst') : ''); // dev screenshot state
     el.panel.hidden = false;
     refreshShell(); // panel status line shows real autostart/tray state
   }
@@ -248,7 +369,7 @@
   function syncLocation(location) {
     if (syncing) return Promise.resolve(false);
     if (!invoke) { // plain-browser dev path: cannot sync, say so in-panel
-      setPanelMessage('محتاج نت أول مرة للموقع ده');
+      setPanelMessage(t('needNetFirst'));
       return Promise.resolve(false);
     }
     var n = now();
@@ -265,10 +386,9 @@
     }).catch(function (err) {
       if (err === 'superseded') return false; // newer sync owns the UI
       setPanelMessage(err === 'offline'
-        ? 'محتاج نت أول مرة للموقع ده'
+        ? t('needNetFirst')
         : err === 'not_found' || err === 'invalid_location'
-          ? 'مش لاقي الموقع ده، اتأكد من الاسم'
-          : 'حصلت مشكلة مؤقتة، جرّب تاني');
+          ? t('notFound') : t('tempProblem'));
       return false;
     }).then(function (ok) { setSyncing(false); return ok; });
   }
@@ -313,8 +433,11 @@
       adhanAudio.addEventListener('ended', function () { setAdhanUi(false); });
       adhanAudio.addEventListener('error', function () { setAdhanUi(false); });
     }
+    var muezzin = I.MUEZZINS.filter(function (m) {
+      return m.id === state.shell.muezzin;
+    })[0] || I.MUEZZINS[0];
     adhanAudio.src = L.adhanKind(prayer) === 'fajr'
-      ? 'audio/adhan-fajr.mp3' : 'audio/adhan-regular.mp3';
+      ? (muezzin.fajr || I.MUEZZINS[0].fajr) : muezzin.regular;
     adhanAudio.volume = state.shell.adhan_volume;
     setAdhanUi(true);
     var p = adhanAudio.play();
@@ -364,7 +487,7 @@
       dstMode: next.dst_mode
     }).then(applyShell).catch(function () {
       refreshShell();
-      setPanelMessage('مش قادر أحفظ الإعدادات، اتأكد من إعدادات إشعارات النظام');
+      setPanelMessage(t('saveFailed'));
     });
   }
 
@@ -387,7 +510,7 @@
         .then(applyShell)
         .catch(function () {
           el['chk-reminder'].checked = state.shell.reminder_enabled;
-          setPanelMessage('مش قادر أفعّل التنبيه، اتأكد من إعدادات إشعارات النظام');
+          setPanelMessage(t('reminderFailed'));
         });
     });
     ['chk-adhan', 'chk-prayer-notification', 'sel-dst-mode'].forEach(function (id) {
@@ -422,19 +545,65 @@
       }).catch(function (err) {
         el['sel-asr-school'].value = String(state.shell.asr_school);
         if (err !== 'superseded') {
-          setPanelMessage('محتاج نت عشان أغيّر حساب العصر');
+          setPanelMessage(t('needNetSchool'));
         }
+      }).then(function () { setSyncing(false); });
+    });
+    el['sel-language'].addEventListener('change', function () {
+      state.shell.language = el['sel-language'].value === 'en' ? 'en' : 'ar';
+      applyLanguage(); saveUiSettings();
+    });
+    el['sel-theme'].addEventListener('change', function () {
+      state.shell.theme = el['sel-theme'].value === 'light' ? 'light' : 'dark';
+      applyLanguage(); saveUiSettings();
+    });
+    el['sel-muezzin'].addEventListener('change', function () {
+      state.shell.muezzin = el['sel-muezzin'].value;
+      saveUiSettings();
+    });
+    el['sel-hijri-adjust'].addEventListener('change', function () {
+      state.shell.hijri_adjust = Number(el['sel-hijri-adjust'].value) || 0;
+      render(); saveUiSettings();
+    });
+    el['rng-font-scale'].addEventListener('input', function () {
+      state.shell.font_scale = Number(el['rng-font-scale'].value) / 100;
+      document.documentElement.style.setProperty(
+        '--font-scale', String(state.shell.font_scale));
+    });
+    el['rng-font-scale'].addEventListener('change', saveUiSettings);
+    el['btn-reset-offsets'].addEventListener('click', function () {
+      state.shell.offsets = { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 };
+      renderOffsets(); render(); saveUiSettings();
+    });
+    el['sel-calc-method'].addEventListener('change', function () {
+      var v = el['sel-calc-method'].value;
+      var method = v === 'auto' ? null : Number(v);
+      if (!invoke) { state.shell.calc_method = method; persistSettings(); return; }
+      var n = now();
+      setSyncing(true);
+      invoke('set_calc_method', {
+        method: method, year: n.getFullYear(), month: n.getMonth() + 1
+      }).then(function (result) {
+        state.days = result.days;
+        state.locationLabel = result.location_label;
+        if (result.timezone) state.timezone = result.timezone;
+        state.shell.calc_method = method;
+        render(); setPanelMessage('');
+      }).catch(function (err) {
+        el['sel-calc-method'].value = state.shell.calc_method === null
+          ? 'auto' : String(state.shell.calc_method);
+        if (err !== 'superseded') setPanelMessage(t('needNetMethod'));
       }).then(function () { setSyncing(false); });
     });
     el['btn-search'].addEventListener('click', function () {
       var city = el['input-city'].value.trim();
       var country = el['input-country'].value.trim();
-      if (!city || !country) { setPanelMessage('اكتب المدينة والدولة'); return; }
+      if (!city || !country) { setPanelMessage(t('enterCityCountry')); return; }
       syncLocation({ kind: 'city', city: city, country: country });
     });
     el['btn-current-location'].addEventListener('click', function () {
       if (!navigator.geolocation) {
-        setPanelMessage('الموقع الحالي مش متاح هنا، جرّب البحث');
+        setPanelMessage(t('geoUnavailable'));
         return;
       }
       setSyncing(true);
@@ -446,7 +615,7 @@
         });
       }, function () {
         setSyncing(false);
-        setPanelMessage('مش قادر أوصل لموقعك، جرّب البحث');
+        setPanelMessage(t('geoFailed'));
       }, { timeout: 10000, maximumAge: 600000 });
     });
 
@@ -575,6 +744,13 @@
         state.shell.adhan_volume = saved.adhan_volume;
         state.shell.prayer_notification_enabled = saved.prayer_notification_enabled;
         state.shell.dst_mode = saved.dst_mode;
+        state.shell.calc_method = saved.calc_method;
+        state.shell.language = params.get('lang') === 'en' ? 'en' : saved.language;
+        state.shell.offsets = saved.offsets;
+        state.shell.hijri_adjust = saved.hijri_adjust;
+        state.shell.muezzin = saved.muezzin;
+        state.shell.theme = params.get('theme') === 'light' ? 'light' : saved.theme;
+        state.shell.font_scale = saved.font_scale;
         el['chk-reminder'].checked = saved.reminder_enabled;
         el['sel-asr-school'].value = String(saved.asr_school);
         el['chk-adhan'].checked = saved.adhan_enabled;
@@ -584,6 +760,10 @@
         el['rng-adhan-volume'].value = String(Math.round(saved.adhan_volume * 100));
         el['chk-prayer-notification'].checked = saved.prayer_notification_enabled;
         el['sel-dst-mode'].value = saved.dst_mode;
+        el['sel-language'].value = state.shell.language;
+        el['sel-theme'].value = state.shell.theme;
+        el['sel-hijri-adjust'].value = String(saved.hijri_adjust);
+        el['rng-font-scale'].value = String(Math.round(saved.font_scale * 100));
       } catch (e) { /* ignore */ }
       state.days = L.fallbackDays(now());
       ready = Promise.resolve();
@@ -602,6 +782,7 @@
       }).catch(function () {});
     }
     ready.then(function () {
+      applyLanguage();
       applyScale(state.scale);
       resizeWindow(); // reconcile window size with base x scale
       render();

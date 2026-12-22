@@ -71,6 +71,11 @@ pub struct Cache {
     /// different school than the setting is invalid for display.
     #[serde(default)]
     pub school: u32,
+    /// Country the location belongs to (city search input, or
+    /// derived from the API timezone for geolocation). Drives the
+    /// auto calculation method; part of cache identity via method.
+    #[serde(default)]
+    pub country: Option<String>,
     /// IANA timezone of the location (prayer times are location-local).
     #[serde(default)]
     pub timezone: String,
@@ -150,6 +155,46 @@ pub struct Settings {
     pub adhan_last: Option<String>,
     #[serde(default)]
     pub prayer_notification_last: Option<String>,
+    /// Calculation method: None = auto by country (Egypt for Egypt),
+    /// Some(id) = manual override (Aladhan method id).
+    #[serde(default)]
+    pub calc_method: Option<u32>,
+    /// UI language: "ar" (default) | "en".
+    #[serde(default = "default_language")]
+    pub language: String,
+    /// Manual per-prayer minute offsets, -30..=30.
+    #[serde(default)]
+    pub offsets: Offsets,
+    /// Hijri date adjustment: -1 | 0 | 1 day.
+    #[serde(default)]
+    pub hijri_adjust: i32,
+    /// Muezzin catalogue id (src/i18n.js MUEZZINS).
+    #[serde(default = "default_muezzin")]
+    pub muezzin: String,
+    /// Theme: "dark" (prototype exact, default) | "light".
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Font-size multiplier 0.85..=1.3, independent of window scale.
+    #[serde(default = "default_scale")]
+    pub font_scale: f64,
+}
+
+/// Manual minute offsets per prayer (sunrise included), clamped
+/// -30..=30 in clean(). Applied to display/countdown/reminder/adhan.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct Offsets {
+    #[serde(default)]
+    pub fajr: i32,
+    #[serde(default)]
+    pub sunrise: i32,
+    #[serde(default)]
+    pub dhuhr: i32,
+    #[serde(default)]
+    pub asr: i32,
+    #[serde(default)]
+    pub maghrib: i32,
+    #[serde(default)]
+    pub isha: i32,
 }
 
 /// Per-prayer adhan toggles, all default ON.
@@ -198,6 +243,116 @@ fn default_volume() -> f64 {
 fn default_dst_mode() -> String {
     "auto".to_string()
 }
+fn default_language() -> String {
+    "ar".to_string()
+}
+fn default_muezzin() -> String {
+    "default".to_string()
+}
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
+/// Aladhan method ids verified against api.aladhan.com/v1/methods
+/// (22 Dec 2026). 99 (custom) intentionally excluded.
+pub const METHOD_IDS: &[u32] = &[
+    0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+];
+pub fn valid_method(id: u32) -> bool {
+    METHOD_IDS.contains(&id)
+}
+
+/// Auto calculation method by country name (English/Arabic,
+/// case-insensitive). Unlisted -> MWL (3), Aladhan's own default.
+/// Mirror of src/i18n.js COUNTRY_METHOD (tested both sides).
+pub fn method_for_country(country: &str) -> u32 {
+    match country.trim().to_lowercase().as_str() {
+        "egypt" | "مصر" | "syria" | "سوريا" | "lebanon" | "لبنان" | "iraq" | "العراق"
+        | "palestine" | "فلسطين" | "sudan" | "السودان" | "libya" | "ليبيا" | "yemen" | "اليمن" => {
+            5
+        }
+        "saudi arabia" | "السعودية" | "المملكة العربية السعودية" => 4,
+        "united states"
+        | "usa"
+        | "united states of america"
+        | "canada"
+        | "mexico"
+        | "أمريكا"
+        | "الولايات المتحدة"
+        | "كندا" => 2,
+        "turkey" | "türkiye" | "turkiye" | "تركيا" => 13,
+        "indonesia" | "إندونيسيا" | "اندونيسيا" => 20,
+        "pakistan" | "bangladesh" | "india" | "afghanistan" | "باكستان" | "الهند" | "بنغلاديش"
+        | "أفغانستان" => 1,
+        "malaysia" | "ماليزيا" => 17,
+        "singapore" | "سنغافورة" => 11,
+        "united arab emirates" | "uae" | "الإمارات" | "oman" | "عمان" | "bahrain" | "البحرين" => {
+            8
+        }
+        "kuwait" | "الكويت" => 9,
+        "qatar" | "قطر" => 10,
+        "morocco" | "المغرب" => 21,
+        "algeria" | "الجزائر" => 19,
+        "tunisia" | "تونس" => 18,
+        "jordan" | "الأردن" | "الاردن" => 23,
+        "france" | "فرنسا" => 12,
+        "russia" | "روسيا" => 14,
+        "portugal" | "البرتغال" => 22,
+        "iran" | "إيران" | "ايران" => 7,
+        _ => 3,
+    }
+}
+
+/// Country key for an IANA timezone (geolocation syncs), mirror of
+/// src/i18n.js TZ_COUNTRY. North-American zones map to ISNA directly
+/// in method_for_timezone.
+pub fn country_for_timezone(tz: &str) -> Option<&'static str> {
+    Some(match tz {
+        "Africa/Cairo" => "egypt",
+        "Asia/Riyadh" => "saudi arabia",
+        "Asia/Dubai" => "united arab emirates",
+        "Asia/Qatar" => "qatar",
+        "Asia/Kuwait" => "kuwait",
+        "Asia/Baghdad" => "iraq",
+        "Asia/Damascus" => "syria",
+        "Asia/Beirut" => "lebanon",
+        "Asia/Jerusalem" | "Asia/Hebron" => "palestine",
+        "Asia/Amman" => "jordan",
+        "Asia/Aden" => "yemen",
+        "Africa/Khartoum" => "sudan",
+        "Africa/Tripoli" => "libya",
+        "Africa/Casablanca" => "morocco",
+        "Africa/Algiers" => "algeria",
+        "Africa/Tunis" => "tunisia",
+        "Europe/Istanbul" => "turkey",
+        "Asia/Jakarta" | "Asia/Makassar" | "Asia/Jayapura" => "indonesia",
+        "Asia/Kuala_Lumpur" => "malaysia",
+        "Asia/Singapore" => "singapore",
+        "Asia/Karachi" => "pakistan",
+        "Asia/Dhaka" => "bangladesh",
+        "Asia/Kolkata" => "india",
+        "Asia/Kabul" => "afghanistan",
+        "Asia/Tehran" => "iran",
+        "Europe/Paris" => "france",
+        "Europe/Lisbon" => "portugal",
+        "Europe/Moscow" => "russia",
+        _ => return None,
+    })
+}
+
+pub fn method_for_timezone(tz: &str) -> u32 {
+    if let Some(country) = country_for_timezone(tz) {
+        return method_for_country(country);
+    }
+    if tz.starts_with("America/")
+        || tz.starts_with("Canada/")
+        || tz.starts_with("US/")
+        || tz.starts_with("Mexico/")
+    {
+        return 2;
+    }
+    3
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -218,6 +373,13 @@ impl Default for Settings {
             dst_mode: default_dst_mode(),
             adhan_last: None,
             prayer_notification_last: None,
+            calc_method: None,
+            language: default_language(),
+            offsets: Offsets::default(),
+            hijri_adjust: 0,
+            muezzin: default_muezzin(),
+            theme: default_theme(),
+            font_scale: 1.0,
         }
     }
 }
@@ -253,6 +415,34 @@ impl Settings {
         if self.dst_mode != "on" && self.dst_mode != "off" {
             self.dst_mode = default_dst_mode();
         }
+        if self.calc_method.is_some_and(|m| !valid_method(m)) {
+            self.calc_method = None;
+        }
+        if self.language != "en" {
+            self.language = default_language();
+        }
+        for v in [
+            &mut self.offsets.fajr,
+            &mut self.offsets.sunrise,
+            &mut self.offsets.dhuhr,
+            &mut self.offsets.asr,
+            &mut self.offsets.maghrib,
+            &mut self.offsets.isha,
+        ] {
+            *v = (*v).clamp(-30, 30);
+        }
+        self.hijri_adjust = self.hijri_adjust.clamp(-1, 1);
+        if self.muezzin.trim().is_empty() || self.muezzin.len() > 64 {
+            self.muezzin = default_muezzin();
+        }
+        if self.theme != "light" {
+            self.theme = default_theme();
+        }
+        self.font_scale = if self.font_scale.is_finite() {
+            self.font_scale.clamp(0.85, 1.3)
+        } else {
+            1.0
+        };
         self
     }
 }
@@ -304,8 +494,37 @@ pub fn parse_settings(raw: &str) -> Settings {
         dst_mode: string("dst_mode").unwrap_or_else(default_dst_mode),
         adhan_last: string("adhan_last"),
         prayer_notification_last: string("prayer_notification_last"),
+        calc_method: get("calc_method")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32)
+            .filter(|m| valid_method(*m)),
+        language: string("language").unwrap_or_else(default_language),
+        offsets: parse_offsets(get("offsets")),
+        hijri_adjust: get("hijri_adjust").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+        muezzin: string("muezzin").unwrap_or_else(default_muezzin),
+        theme: string("theme").unwrap_or_else(default_theme),
+        font_scale: get("font_scale")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+            .unwrap_or(1.0),
     }
     .clean()
+}
+
+fn parse_offsets(raw: Option<&serde_json::Value>) -> Offsets {
+    let get = |key: &str| {
+        raw.and_then(|v| v.get(key))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0) as i32
+    };
+    Offsets {
+        fajr: get("fajr"),
+        sunrise: get("sunrise"),
+        dhuhr: get("dhuhr"),
+        asr: get("asr"),
+        maghrib: get("maghrib"),
+        isha: get("isha"),
+    }
 }
 
 fn parse_adhan_prayers(raw: Option<&serde_json::Value>) -> AdhanPrayers {
@@ -326,7 +545,7 @@ fn parse_adhan_prayers(raw: Option<&serde_json::Value>) -> AdhanPrayers {
 
 /// "05:15" or Aladhan's "05:15 (EET)" -> minutes since midnight.
 pub fn parse_time_to_minutes(s: &str) -> Option<u32> {
-    let head = s.trim().split_whitespace().next()?;
+    let head = s.split_whitespace().next()?;
     let (h, m) = head.split_once(':')?;
     if h.len() > 2 || m.len() != 2 {
         return None;
@@ -377,7 +596,7 @@ pub fn valid_timezone(tz: &str) -> bool {
 }
 
 pub fn cache_is_valid(cache: &Cache) -> bool {
-    cache.method == 5
+    valid_method(cache.method)
         && cache.school <= 1
         && valid_timezone(&cache.timezone)
         && cache.location.validate().is_ok()
@@ -541,13 +760,14 @@ mod tests {
             },
             method: 5,
             school: 0,
+            country: Some("Egypt".into()),
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 0,
             days: days.clone(),
         };
         assert!(cache_is_valid(&good));
         let mut wrong_method = good.clone();
-        wrong_method.method = 2;
+        wrong_method.method = 99;
         assert!(!cache_is_valid(&wrong_method));
         let mut bad_key = good;
         bad_key.days.clear();
@@ -580,6 +800,7 @@ mod tests {
             },
             method: 5,
             school: 0,
+            country: Some("Egypt".into()),
             timezone: String::new(),
             fetched_at_unix: 0,
             days,
@@ -641,6 +862,7 @@ mod tests {
             },
             method: 5,
             school: 0,
+            country: Some("Egypt".into()),
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 1,
             days,
@@ -696,6 +918,40 @@ mod tests {
         assert_eq!(s.adhan_volume, 1.0);
         assert_eq!(s.dst_mode, "off");
         assert_eq!(parse_settings(r#"{"dst_mode":"junk"}"#).dst_mode, "auto");
+    }
+
+    #[test]
+    fn method_auto_by_country_and_timezone() {
+        assert_eq!(method_for_country("Egypt"), 5);
+        assert_eq!(method_for_country("مصر"), 5);
+        assert_eq!(method_for_country("Saudi Arabia"), 4);
+        assert_eq!(method_for_country("United States"), 2);
+        assert_eq!(method_for_country("Turkey"), 13);
+        assert_eq!(method_for_country("Indonesia"), 20);
+        assert_eq!(method_for_country("Germany"), 3);
+        assert_eq!(method_for_timezone("Africa/Cairo"), 5);
+        assert_eq!(method_for_timezone("America/New_York"), 2);
+        assert_eq!(method_for_timezone("Asia/Jakarta"), 20);
+        assert!(valid_method(20) && !valid_method(99) && !valid_method(6));
+    }
+
+    #[test]
+    fn settings_global_defaults_and_clamps() {
+        let s = parse_settings("{}");
+        assert_eq!(s.calc_method, None);
+        assert_eq!(s.language, "ar");
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.font_scale, 1.0);
+        assert_eq!(s.offsets, Offsets::default());
+        let s = parse_settings(
+            r#"{"calc_method":4,"language":"en","theme":"light","font_scale":9,"hijri_adjust":1,"offsets":{"fajr":99,"isha":-99}}"#,
+        );
+        assert_eq!(s.calc_method, Some(4));
+        assert_eq!(s.language, "en");
+        assert_eq!(s.font_scale, 1.3);
+        assert_eq!(s.offsets.fajr, 30);
+        assert_eq!(s.offsets.isha, -30);
+        assert_eq!(parse_settings(r#"{"calc_method":99}"#).calc_method, None);
     }
 
     #[test]

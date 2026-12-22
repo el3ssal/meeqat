@@ -10,7 +10,29 @@
   --label: #c3ccd7;
   --hairline: rgba(255, 255, 255, 0.16);
   --scale: 1;
+  --font-scale: 1;
   --u: calc(var(--scale) * 1.5714px);
+  --uf: calc(var(--u) * var(--font-scale));
+  --bg: linear-gradient(168deg, #1c2839 0%, #17212f 55%, #151e2b 100%);
+  --surface: rgba(255,255,255,0.08);
+  --border: rgba(255,255,255,0.16);
+  --menu-bg: #223146;
+  --pill-hover: #3d5470;
+}
+/* Light theme: calm light variant, same shape/geometry. Dark above
+   is the prototype-exact default and is unchanged. */
+body[data-theme="light"] {
+  --pill: #dbe4ef;
+  --coral: #d84f3d;
+  --grey: #6b7684;
+  --ink: #1c2839;
+  --label: #4c5a6b;
+  --hairline: rgba(28,40,57,0.16);
+  --bg: linear-gradient(168deg, #f4f7fa 0%, #e9eff5 55%, #e2eaf2 100%);
+  --surface: rgba(28,40,57,0.06);
+  --border: rgba(28,40,57,0.16);
+  --menu-bg: #eef3f8;
+  --pill-hover: #c9d6e6;
 }
 /* IBM Plex Sans Arabic, embedded (Ahmed's decision 22 Dec 2026).
    Official source: google/fonts (ofl/ibmplexsansarabic), SIL OFL 1.1 —
@@ -52,7 +74,7 @@ html, body {
   position: relative;
   width: 100%;
   height: 100%;
-  background: linear-gradient(168deg, #1c2839 0%, #17212f 55%, #151e2b 100%);
+  background: var(--bg);
   color: var(--ink);
   border-radius: calc(30 * var(--u));
   padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(10 * var(--u));
@@ -76,10 +98,10 @@ html, body {
   padding: calc(14 * var(--u)) calc(30 * var(--u)) calc(14 * var(--u)) calc(34 * var(--u));
 }
 .pill-text { display: flex; align-items: baseline; gap: calc(12 * var(--u)); white-space: nowrap; }
-.pill-name { font-size: calc(27 * var(--u)); font-weight: 700; line-height: 1.2; }
-.pill-label { font-size: calc(19 * var(--u)); font-weight: 400; color: var(--label); }
-#wide-countdown { font-size: calc(50 * var(--u)); line-height: 1; }
-.count-sec { font-size: calc(30 * var(--u)); opacity: 0.72; }
+.pill-name { font-size: calc(27 * var(--uf)); font-weight: 700; line-height: 1.2; }
+.pill-label { font-size: calc(19 * var(--uf)); font-weight: 400; color: var(--label); }
+#wide-countdown { font-size: calc(50 * var(--uf)); line-height: 1; }
+.count-sec { font-size: calc(30 * var(--uf)); opacity: 0.72; }
 .columns {
   display: flex;
   align-items: flex-start;
@@ -100,7 +122,7 @@ html, body {
   align-items: baseline;
   justify-content: space-between;
   padding: calc(11 * var(--u)) calc(26 * var(--u));
-  font-size: calc(24 * var(--u));
+  font-size: calc(24 * var(--uf));
   line-height: 1.25;
 }
 .row .name { font-weight: 500; }
@@ -117,7 +139,7 @@ html, body {
   background: transparent; border: 0; color: var(--grey); cursor: pointer;
   padding: 6px; border-radius: 12px; line-height: 0;
 }
-.affordances button:hover { background: rgba(255,255,255,0.12); }
+.affordances button:hover { background: var(--surface); }
 .affordances button svg { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
 .grip {
   position: absolute; bottom: 0; left: 0;
@@ -131,29 +153,29 @@ html, body {
 /* ---- Location panel ---- */
 .panel {
   position: absolute; inset: 0; z-index: 5;
-  background: linear-gradient(168deg, #1c2839 0%, #17212f 55%, #151e2b 100%);
+  background: var(--bg);
   border-radius: calc(30 * var(--u));
   padding: calc(16 * var(--u));
   display: flex; flex-direction: column; gap: calc(6 * var(--u));
-  font-size: calc(17 * var(--u));
+  font-size: calc(17 * var(--uf));
   overflow-y: auto;
 }
 .panel[hidden] { display: none; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 1.15em; }
-.panel-head button { background: transparent; border: 0; color: #fff; cursor: pointer; font-size: 1em; padding: 4px 8px; }
+.panel-head button { background: transparent; border: 0; color: var(--ink); cursor: pointer; font-size: 1em; padding: 4px 8px; }
 .panel-current { color: var(--grey); font-size: 0.95em; min-height: 1.2em; }
 .panel-action {
-  background: var(--pill); color: #fff; border: 0; border-radius: 999px;
+  background: var(--pill); color: var(--ink); border: 0; border-radius: 999px;
   padding: calc(9 * var(--u)) 22px; font: inherit; cursor: pointer; text-align: center;
 }
-.panel-action:hover { background: #3d5470; }
+.panel-action:hover { background: var(--pill-hover); }
 .panel-action:disabled { opacity: 0.55; cursor: wait; }
 .panel-search { display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)); }
 .panel-search input { flex: 1 1 40%; min-width: 0; }
 .panel-search .panel-action { flex: 1 1 100%; }
 .panel-search input {
-  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
-  border-radius: 999px; color: #fff; font: inherit;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 999px; color: var(--ink); font: inherit;
   padding: calc(9 * var(--u)) 22px; outline: none;
   -webkit-user-select: text; user-select: text;
 }
@@ -163,12 +185,12 @@ html, body {
 .panel-settings { display: flex; flex-direction: column; gap: calc(8 * var(--u)); }
 .panel-row {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+  background: var(--surface); border: 1px solid var(--border);
   border-radius: 999px; padding: calc(7 * var(--u)) 22px; cursor: pointer;
 }
 .panel-row input[type="checkbox"] { width: 1.15em; height: 1.15em; accent-color: var(--coral); cursor: pointer; }
 .panel-row select {
-  background: var(--pill); color: #fff; border: 0; border-radius: 999px;
+  background: var(--pill); color: var(--ink); border: 0; border-radius: 999px;
   padding: 4px 14px; font: inherit; cursor: pointer;
 }
 .panel-shell .shell-error { color: var(--coral); }
@@ -180,19 +202,38 @@ html, body {
 .context-menu {
   position: absolute; z-index: 10; min-width: min(340px, calc(100% - 24px)); max-width: calc(100% - 24px);
   max-height: calc(100% - 24px); overflow-y: auto;
-  background: #223146; border: 1px solid rgba(255,255,255,0.16); border-radius: 24px;
+  background: var(--menu-bg); border: 1px solid var(--border); border-radius: 24px;
   padding: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
-  font-size: clamp(15px, calc(15 * var(--u)), 27px);
+  font-size: clamp(15px, calc(15 * var(--uf)), 27px);
 }
 .context-menu[hidden] { display: none; }
 .context-menu button {
   display: flex; align-items: center; gap: 8px; width: 100%;
-  background: transparent; border: 0; color: #fff; font: inherit;
-  text-align: right; padding: 11px 16px; border-radius: 16px; cursor: pointer;
+  background: transparent; border: 0; color: var(--ink); font: inherit;
+  text-align: start; padding: 11px 16px; border-radius: 16px; cursor: pointer;
   white-space: normal; line-height: 1.35;
 }
-.context-menu button:hover { background: rgba(255,255,255,0.10); }
+.context-menu button:hover { background: var(--surface); }
 .context-menu .check { width: 1.1em; flex: none; color: var(--coral); font-weight: 700; }
 .menu-error { color: var(--coral); font-size: 0.85em; padding: 4px 10px; overflow-wrap: anywhere; }
 .menu-error:empty { display: none; }
 .panel-message:empty { display: none; }
+
+/* Hijri date: tiny, calm, bottom-centre — prototype shape intact. */
+.hijri {
+  position: absolute; bottom: calc(10 * var(--u)); left: 50%;
+  transform: translateX(-50%); color: var(--grey);
+  font-size: calc(13 * var(--uf)); white-space: nowrap; pointer-events: none;
+}
+.panel-offsets { flex-direction: column; align-items: stretch; border-radius: 24px; cursor: default; }
+#offset-rows { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.offset-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.offset-ctl { display: inline-flex; align-items: center; gap: 8px; }
+.offset-ctl button {
+  background: var(--pill); color: var(--ink); border: 0; border-radius: 999px;
+  width: 1.7em; height: 1.7em; font: inherit; cursor: pointer; line-height: 1;
+}
+.offset-val { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
+html[dir="ltr"] .affordances { right: auto; left: calc(16 * var(--u)); }
+html[dir="ltr"] .grip { left: auto; right: 0; border-bottom-left-radius: 0; border-bottom-right-radius: calc(30 * var(--u)); transform: scaleX(-1); }
+.panel-row select { max-width: 62%; }

@@ -1,7 +1,7 @@
 mod aladhan;
 mod cache;
 
-use cache::{AdhanPrayers, Cache, Location, Settings, Store};
+use cache::{AdhanPrayers, Cache, Location, Offsets, Settings, Store};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -31,6 +31,59 @@ struct AppState {
     tray_actual: Mutex<bool>,
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     tray_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    /// Plain tray items, kept for language relabeling.
+    toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    stop_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+}
+
+/// Tray/notification labels per UI language.
+fn labels(lang: &str) -> [&'static str; 5] {
+    if lang == "en" {
+        [
+            "Show/hide widget",
+            "Start with system",
+            "Show tray icon",
+            "Stop adhan",
+            "Quit",
+        ]
+    } else {
+        [
+            "إظهار/إخفاء الويدجيت",
+            "التشغيل مع بدء النظام",
+            "إظهار أيقونة الشريط",
+            "إيقاف الأذان",
+            "إغلاق",
+        ]
+    }
+}
+
+fn relabel_tray(app: &tauri::AppHandle, lang: &str) {
+    let state = app.state::<AppState>();
+    let l = labels(lang);
+    let plain = [
+        (&state.toggle_item, l[0]),
+        (&state.stop_item, l[3]),
+        (&state.quit_item, l[4]),
+    ];
+    for (slot, text) in plain {
+        if let Some(item) = slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            let _ = item.set_text(text);
+        }
+    }
+    for (slot, text) in [(&state.autostart_item, l[1]), (&state.tray_item, l[2])] {
+        if let Some(item) = slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            let _ = item.set_text(text);
+        }
+    }
 }
 
 /// Actual shell state sent to the frontend (context-menu checkmarks +
@@ -50,6 +103,13 @@ struct ShellState {
     adhan_volume: f64,
     prayer_notification_enabled: bool,
     dst_mode: String,
+    calc_method: Option<u32>,
+    language: String,
+    offsets: Offsets,
+    hijri_adjust: i32,
+    muezzin: String,
+    theme: String,
+    font_scale: f64,
 }
 
 #[derive(Serialize)]
@@ -68,6 +128,50 @@ fn default_location() -> Location {
         city: "Benha".into(),
         country: "Egypt".into(),
     }
+}
+
+/// Effective calculation method: manual override wins; auto derives
+/// from the location country (city search), else cached country,
+/// else timezone. Egypt stays 5.
+fn effective_method(
+    settings: &Settings,
+    location: &Location,
+    country: Option<&str>,
+    timezone: Option<&str>,
+) -> u32 {
+    if let Some(m) = settings.calc_method {
+        return m;
+    }
+    if let Location::City { country, .. } = location {
+        return cache::method_for_country(country);
+    }
+    if let Some(c) = country {
+        return cache::method_for_country(c);
+    }
+    if let Some(tz) = timezone {
+        return cache::method_for_timezone(tz);
+    }
+    aladhan::DEFAULT_METHOD
+}
+
+/// Fetch with the effective method. Geolocation (coords) has no
+/// country up front: fetch provisionally, then if the returned
+/// timezone implies a different auto method, refetch once with it.
+async fn fetch_effective(
+    location: &Location,
+    year: i32,
+    month: u32,
+    settings: &Settings,
+) -> Result<Cache, String> {
+    let method = effective_method(settings, location, None, None);
+    let fresh = aladhan::fetch_cache(location, year, month, settings.asr_school, method).await?;
+    if settings.calc_method.is_none() && matches!(location, Location::Coords { .. }) {
+        let implied = cache::method_for_timezone(&fresh.timezone);
+        if implied != method {
+            return aladhan::fetch_cache(location, year, month, settings.asr_school, implied).await;
+        }
+    }
+    Ok(fresh)
 }
 
 fn log_save_failure(what: &str, err: &str) {
@@ -121,13 +225,22 @@ async fn load_state(
     let settings = state.store.load_settings();
     let generation = state.generation.load(std::sync::atomic::Ordering::SeqCst);
     if let Some(cached) = state.store.load_cache() {
-        if cached.days.contains_key(&today) && cached.school == settings.asr_school {
+        let want_method = effective_method(
+            &settings,
+            &cached.location,
+            cached.country.as_deref(),
+            Some(&cached.timezone),
+        );
+        if cached.days.contains_key(&today)
+            && cached.school == settings.asr_school
+            && cached.method == want_method
+        {
             // Usable offline. Refresh in background; notify frontend.
             let location = cached.location.clone();
-            let school = settings.asr_school;
+            let bg_settings = settings.clone();
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Ok(fresh) = aladhan::fetch_cache(&location, year, month, school).await {
+                if let Ok(fresh) = fetch_effective(&location, year, month, &bg_settings).await {
                     // A location change during the refresh wins.
                     let current = handle.state::<AppState>();
                     if save_cache_guarded(&current, generation, &fresh) {
@@ -146,9 +259,7 @@ async fn load_state(
         }
         // Cache expired for today: try live, else hand back the stale cache
         // (frontend renders dashes rather than invented times).
-        if let Ok(fresh) =
-            aladhan::fetch_cache(&cached.location, year, month, settings.asr_school).await
-        {
+        if let Ok(fresh) = fetch_effective(&cached.location, year, month, &settings).await {
             if save_cache_guarded(&state, generation, &fresh) {
                 return Ok(payload(&fresh, &settings, "live"));
             }
@@ -158,11 +269,11 @@ async fn load_state(
             }
             return Ok(payload(&fresh, &settings, "live"));
         }
-        if cached.school == settings.asr_school {
+        if cached.school == settings.asr_school && cached.method == want_method {
             return Ok(payload(&cached, &settings, "cache"));
         }
-        // Wrong-school cache + offline: empty days -> frontend dashes/
-        // fallback, never wrong-madhab Asr shown as current.
+        // Wrong-school/method cache + offline: empty days -> frontend
+        // dashes/fallback, never wrong-method times shown as current.
         return Ok(StatePayload {
             days: BTreeMap::new(),
             location_label: cached.location.label(),
@@ -172,7 +283,7 @@ async fn load_state(
         });
     }
     // First run: default Benha, silently.
-    match aladhan::fetch_cache(&default_location(), year, month, settings.asr_school).await {
+    match fetch_effective(&default_location(), year, month, &settings).await {
         Ok(fresh) => {
             if save_cache_guarded(&state, generation, &fresh) {
                 Ok(payload(&fresh, &settings, "live"))
@@ -215,14 +326,13 @@ async fn sync_location(
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1
     };
-    let school = state.store.load_settings().asr_school;
-    let fresh = aladhan::fetch_cache(&location, year, month, school).await?;
+    let settings = state.store.load_settings();
+    let fresh = fetch_effective(&location, year, month, &settings).await?;
     if !save_cache_guarded(&state, generation, &fresh) {
         // A newer location change superseded this one while fetching;
         // its sync owns the cache and the UI update.
         return Err("superseded".into());
     }
-    let settings = state.store.load_settings();
     Ok(payload(&fresh, &settings, "live"))
 }
 
@@ -269,6 +379,13 @@ fn shell_state(app: &tauri::AppHandle) -> ShellState {
         adhan_volume: settings.adhan_volume,
         prayer_notification_enabled: settings.prayer_notification_enabled,
         dst_mode: settings.dst_mode,
+        calc_method: settings.calc_method,
+        language: settings.language,
+        offsets: settings.offsets,
+        hijri_adjust: settings.hijri_adjust,
+        muezzin: settings.muezzin,
+        theme: settings.theme,
+        font_scale: settings.font_scale,
     }
 }
 
@@ -398,10 +515,7 @@ fn set_reminder_enabled(app: tauri::AppHandle, enabled: bool) -> Result<ShellSta
     state
         .store
         .update_settings(|s| s.reminder_enabled = enabled)
-        .map_err(|e| {
-            log_save_failure("settings", &e);
-            e
-        })?;
+        .inspect_err(|e| log_save_failure("settings", e))?;
     Ok(shell_state(&app))
 }
 
@@ -411,14 +525,9 @@ fn set_reminder_enabled(app: tauri::AppHandle, enabled: bool) -> Result<ShellSta
 /// persisted settings.reminder_last (survives restart).
 #[tauri::command]
 fn send_reminder(app: tauri::AppHandle, prayer: String, date_key: String) -> Result<bool, String> {
-    let name = match prayer.as_str() {
-        "fajr" => "الفجر",
-        "dhuhr" => "الظهر",
-        "asr" => "العصر",
-        "maghrib" => "المغرب",
-        "isha" => "العشاء",
-        _ => return Err("invalid_prayer".into()),
-    };
+    if prayer_name_ar(&prayer).is_none() {
+        return Err("invalid_prayer".into());
+    }
     if !cache::valid_date_key(&date_key) {
         return Err("invalid_date".into());
     }
@@ -428,10 +537,16 @@ fn send_reminder(app: tauri::AppHandle, prayer: String, date_key: String) -> Res
     if !settings.reminder_enabled || settings.reminder_last.as_deref() == Some(&dedupe) {
         return Ok(false);
     }
+    let name = prayer_name(&prayer, &settings.language).unwrap_or("");
+    let body = if settings.language == "en" {
+        format!("{name} prayer in 15 minutes")
+    } else {
+        format!("صلاة {name} بعد 15 دقيقة")
+    };
     app.notification()
         .builder()
         .title("ميقات")
-        .body(format!("صلاة {name} بعد 15 دقيقة"))
+        .body(body)
         .show()
         .map_err(|e| e.to_string())?;
     if let Err(e) = state
@@ -444,14 +559,23 @@ fn send_reminder(app: tauri::AppHandle, prayer: String, date_key: String) -> Res
 }
 
 fn prayer_name_ar(prayer: &str) -> Option<&'static str> {
-    match prayer {
-        "fajr" => Some("الفجر"),
-        "dhuhr" => Some("الظهر"),
-        "asr" => Some("العصر"),
-        "maghrib" => Some("المغرب"),
-        "isha" => Some("العشاء"),
-        _ => None,
-    }
+    prayer_name(prayer, "ar")
+}
+
+fn prayer_name(prayer: &str, lang: &str) -> Option<&'static str> {
+    Some(match (prayer, lang == "en") {
+        ("fajr", false) => "الفجر",
+        ("fajr", true) => "Fajr",
+        ("dhuhr", false) => "الظهر",
+        ("dhuhr", true) => "Dhuhr",
+        ("asr", false) => "العصر",
+        ("asr", true) => "Asr",
+        ("maghrib", false) => "المغرب",
+        ("maghrib", true) => "Maghrib",
+        ("isha", false) => "العشاء",
+        ("isha", true) => "Isha",
+        _ => return None,
+    })
 }
 
 /// Adhan / at-prayer-notification / DST settings from the panel.
@@ -490,10 +614,7 @@ fn set_alert_settings(
             s.prayer_notification_enabled = prayer_notification_enabled;
             s.dst_mode = dst_mode;
         })
-        .map_err(|e| {
-            log_save_failure("settings", &e);
-            e
-        })?;
+        .inspect_err(|e| log_save_failure("settings", e))?;
     Ok(shell_state(&app))
 }
 
@@ -542,7 +663,9 @@ fn send_prayer_notification(
     date_key: String,
     adhan_playing: bool,
 ) -> Result<bool, String> {
-    let name = prayer_name_ar(&prayer).ok_or("invalid_prayer")?;
+    if prayer_name_ar(&prayer).is_none() {
+        return Err("invalid_prayer".into());
+    }
     if !cache::valid_date_key(&date_key) {
         return Err("invalid_date".into());
     }
@@ -554,10 +677,12 @@ fn send_prayer_notification(
     {
         return Ok(false);
     }
-    let body = if adhan_playing {
-        format!("حان وقت صلاة {name} — اضغط لإيقاف الأذان")
-    } else {
-        format!("حان وقت صلاة {name}")
+    let name = prayer_name(&prayer, &settings.language).unwrap_or("");
+    let body = match (settings.language == "en", adhan_playing) {
+        (true, true) => format!("Time for {name} prayer — tap to stop the adhan"),
+        (true, false) => format!("Time for {name} prayer"),
+        (false, true) => format!("حان وقت صلاة {name} — اضغط لإيقاف الأذان"),
+        (false, false) => format!("حان وقت صلاة {name}"),
     };
     app.notification()
         .builder()
@@ -604,18 +729,93 @@ async fn set_asr_school(
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1
     };
-    let fresh = aladhan::fetch_cache(&location, year, month, school).await?;
+    let mut probe = state.store.load_settings();
+    probe.asr_school = school;
+    let fresh = fetch_effective(&location, year, month, &probe).await?;
     if !save_cache_guarded(&state, generation, &fresh) {
         return Err("superseded".into());
     }
     let settings = state
         .store
         .update_settings(|s| s.asr_school = school)
-        .map_err(|e| {
-            log_save_failure("settings", &e);
-            e
-        })?;
+        .inspect_err(|e| log_save_failure("settings", e))?;
     Ok(payload(&fresh, &settings, "live"))
+}
+
+/// Change calculation method (None = auto by country): refetch
+/// current location FIRST; setting + cache only change on success,
+/// so offline failure keeps the old consistent pair + panel message.
+#[tauri::command]
+async fn set_calc_method(
+    state: State<'_, AppState>,
+    method: Option<u32>,
+    year: i32,
+    month: u32,
+) -> Result<StatePayload, String> {
+    if method.is_some_and(|m| !cache::valid_method(m)) {
+        return Err("invalid_method".into());
+    }
+    let location = state
+        .store
+        .load_cache()
+        .map(|c| c.location)
+        .unwrap_or_else(default_location);
+    let generation = {
+        let _guard = state
+            .cache_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    };
+    let mut probe = state.store.load_settings();
+    probe.calc_method = method;
+    let fresh = fetch_effective(&location, year, month, &probe).await?;
+    if !save_cache_guarded(&state, generation, &fresh) {
+        return Err("superseded".into());
+    }
+    let settings = state
+        .store
+        .update_settings(|s| s.calc_method = method)
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    Ok(payload(&fresh, &settings, "live"))
+}
+
+/// UI settings from the panel (language, offsets, Hijri adjustment,
+/// muezzin, theme, font size). One atomic save; tray relabels live.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn set_ui_settings(
+    app: tauri::AppHandle,
+    language: String,
+    offsets: Offsets,
+    hijri_adjust: i32,
+    muezzin: String,
+    theme: String,
+    font_scale: f64,
+) -> Result<ShellState, String> {
+    if language != "ar" && language != "en" {
+        return Err("invalid_language".into());
+    }
+    if theme != "dark" && theme != "light" {
+        return Err("invalid_theme".into());
+    }
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| {
+            s.language = language.clone();
+            s.offsets = offsets;
+            s.hijri_adjust = hijri_adjust;
+            s.muezzin = muezzin;
+            s.theme = theme;
+            s.font_scale = font_scale;
+        })
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    relabel_tray(&app, &language);
+    Ok(shell_state(&app))
 }
 
 fn show_window(app: &tauri::AppHandle) {
@@ -702,6 +902,9 @@ pub fn run() {
                 tray_actual: Mutex::new(true),
                 autostart_item: Mutex::new(None),
                 tray_item: Mutex::new(None),
+                toggle_item: Mutex::new(None),
+                stop_item: Mutex::new(None),
+                quit_item: Mutex::new(None),
             });
             let handle = app.handle().clone();
             let settings = handle.state::<AppState>().store.load_settings();
@@ -785,12 +988,12 @@ pub fn run() {
             // Tray menu: show/hide, autostart + tray-icon toggles with
             // checkmarks reflecting real state, quit. Same Arabic
             // labels as the widget right-click menu.
-            let toggle =
-                MenuItem::with_id(app, "toggle", "إظهار/إخفاء الويدجيت", true, None::<&str>)?;
+            let l = labels(&settings.language);
+            let toggle = MenuItem::with_id(app, "toggle", l[0], true, None::<&str>)?;
             let autostart_item = CheckMenuItem::with_id(
                 app,
                 "autostart",
-                "التشغيل مع بدء النظام",
+                l[1],
                 true,
                 handle
                     .autolaunch()
@@ -801,14 +1004,13 @@ pub fn run() {
             let tray_item = CheckMenuItem::with_id(
                 app,
                 "tray_visible",
-                "إظهار أيقونة الشريط",
+                l[2],
                 true,
                 settings.tray_visible,
                 None::<&str>,
             )?;
-            let stop_adhan =
-                MenuItem::with_id(app, "stop_adhan", "إيقاف الأذان", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "إغلاق", true, None::<&str>)?;
+            let stop_adhan = MenuItem::with_id(app, "stop_adhan", l[3], true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", l[4], true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
                 &[&toggle, &stop_adhan, &autostart_item, &tray_item, &quit],
@@ -824,6 +1026,18 @@ pub fn run() {
                     .tray_item
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tray_item.clone());
+                *state
+                    .toggle_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(toggle.clone());
+                *state
+                    .stop_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_adhan.clone());
+                *state
+                    .quit_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(quit.clone());
             }
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -923,6 +1137,8 @@ pub fn run() {
             claim_adhan,
             send_prayer_notification,
             set_asr_school,
+            set_calc_method,
+            set_ui_settings,
             hide_widget,
             quit_widget
         ])

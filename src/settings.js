@@ -19,6 +19,17 @@
     };
   }
 
+  var OFFSET_KEYS = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
+  function normalizeOffsets(raw) {
+    var o = raw && typeof raw === 'object' ? raw : {};
+    var out = {};
+    OFFSET_KEYS.forEach(function (k) {
+      var v = typeof o[k] === 'number' && isFinite(o[k]) ? Math.round(o[k]) : 0;
+      out[k] = Math.min(30, Math.max(-30, v));
+    });
+    return out;
+  }
+
   function normalizeSettings(raw) {
     var s = raw && typeof raw === 'object' ? raw : {};
     var scale = typeof s.scale === 'number' && isFinite(s.scale) ? s.scale : 1;
@@ -41,7 +52,19 @@
         ? Math.min(1, Math.max(0, s.adhan_volume)) : 0.8,
       prayer_notification_enabled: s.prayer_notification_enabled !== false,
       // DST: 'auto' (location tz rules) | 'on' | 'off'.
-      dst_mode: s.dst_mode === 'on' || s.dst_mode === 'off' ? s.dst_mode : 'auto'
+      dst_mode: s.dst_mode === 'on' || s.dst_mode === 'off' ? s.dst_mode : 'auto',
+      // Global features: null method = auto by country; Arabic UI
+      // default (Ahmed); dark theme = prototype exact.
+      calc_method: typeof s.calc_method === 'number' && isFinite(s.calc_method)
+        ? s.calc_method : null,
+      language: s.language === 'en' ? 'en' : 'ar',
+      offsets: normalizeOffsets(s.offsets),
+      hijri_adjust: s.hijri_adjust === 1 || s.hijri_adjust === -1
+        ? s.hijri_adjust : 0,
+      muezzin: typeof s.muezzin === 'string' && s.muezzin ? s.muezzin : 'default',
+      theme: s.theme === 'light' ? 'light' : 'dark',
+      font_scale: typeof s.font_scale === 'number' && isFinite(s.font_scale)
+        ? Math.min(1.3, Math.max(0.85, s.font_scale)) : 1
     };
   }
 

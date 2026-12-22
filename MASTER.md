@@ -288,3 +288,24 @@ missing or empty, so a text-only push can never silently ship
 system-font fallback. Verified locally: npm check 21/21, cargo fmt
 clean, wide screenshot re-rendered. Rust compile/clippy/test still
 CI-gated (no GTK/WebKit dev libs in VM).
+
+## Global features wave (22 Dec 2026, Ahmed-approved, local)
+- Calculation methods: all Aladhan ids verified vs api.aladhan.com/v1/methods
+  (5 Egypt default, 4 Umm Al-Qura, 3 MWL, 2 ISNA, 13 Diyanet, 20 KEMENAG,
+  +17 more); auto by country (city search country, else timezone for
+  geolocation with one refetch if implied method differs), manual override
+  in panel; cache keyed by method+school; offline keeps consistent old
+  pair + panel message. Egypt remains default for Egypt.
+- UI language ar (default) / en: panel, menus (tray relabels live),
+  notifications, widget labels; LTR layout in English.
+- Manual offsets -30..+30 per prayer incl. sunrise, steppers + reset,
+  applied to display/countdown/reminder/adhan.
+- Hijri date bottom-centre small (Intl islamic calendar), ±1 day setting.
+- Themes dark (prototype exact) / light; font_scale 0.85..1.3 independent
+  of window scale.
+- Linux CI: ubuntu matrix AppImage+deb (workflow file edited locally;
+  split-push via Ahmed's Chrome required, App lacks Workflows permission).
+- Muezzins: default + Makkah (CC BY 3.0, Seyfula Islam) + KLCC (CC0) +
+  Asim Javed (CC0); no licensed Fajr alternative exists, Fajr keeps
+  Malmö recording for all choices. See assets/adhan-LICENSE.md.
+  Recordings not listened to; Ahmed should listen before shipping.

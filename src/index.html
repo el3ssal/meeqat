@@ -12,7 +12,7 @@
       <header class="pill">
         <div class="pill-text">
           <span id="wide-next-name" class="pill-name">—</span>
-          <span class="pill-label">تبقى على الأذان</span>
+          <span class="pill-label" data-i18n="untilAdhan">تبقى على الأذان</span>
         </div>
         <div id="wide-countdown" class="countdown" dir="ltr"><span id="count-main">--:--</span><span id="count-sec" class="count-sec">:--</span></div>
       </header>
@@ -21,6 +21,7 @@
         <div class="hairline" aria-hidden="true"></div>
         <div class="col" id="col-left"></div>
       </div>
+      <div id="hijri-date" class="hijri" aria-hidden="true"></div>
     </section>
 
 
@@ -35,57 +36,98 @@
     <!-- Location panel: current location + search ONLY. No presets. -->
     <section id="panel" class="panel" hidden aria-label="اختيار الموقع">
       <div class="panel-head">
-        <span>الموقع</span>
+        <span data-i18n="location">الموقع</span>
         <button id="btn-panel-close" type="button" aria-label="إغلاق">✕</button>
       </div>
       <div id="panel-current-label" class="panel-current"></div>
-      <button id="btn-current-location" type="button" class="panel-action">◎ موقعي الحالي</button>
+      <button id="btn-current-location" type="button" class="panel-action" data-i18n="currentLocation">◎ موقعي الحالي</button>
       <div class="panel-search">
         <input id="input-city" type="text" placeholder="المدينة" autocomplete="off">
         <input id="input-country" type="text" placeholder="الدولة" autocomplete="off">
-        <button id="btn-search" type="button" class="panel-action">بحث</button>
+        <button id="btn-search" type="button" class="panel-action" data-i18n="search">بحث</button>
       </div>
       <p id="panel-message" class="panel-message" role="status"></p>
       <div class="panel-settings">
         <label class="panel-row">
-          <span>الأذان عند دخول الوقت</span>
+          <span data-i18n="adhanAtTime">الأذان عند دخول الوقت</span>
           <input id="chk-adhan" type="checkbox">
         </label>
         <div class="panel-row panel-prayers" role="group" aria-label="أذان كل صلاة">
-          <label><input type="checkbox" data-adhan-prayer="fajr"> الفجر (أذان الفجر)</label>
-          <label><input type="checkbox" data-adhan-prayer="dhuhr"> الظهر</label>
-          <label><input type="checkbox" data-adhan-prayer="asr"> العصر</label>
-          <label><input type="checkbox" data-adhan-prayer="maghrib"> المغرب</label>
-          <label><input type="checkbox" data-adhan-prayer="isha"> العشاء</label>
+          <label><input type="checkbox" data-adhan-prayer="fajr"> <span data-i18n="fajrAdhan">الفجر (أذان الفجر)</span></label>
+          <label><input type="checkbox" data-adhan-prayer="dhuhr"> <span data-prayer-name="dhuhr">الظهر</span></label>
+          <label><input type="checkbox" data-adhan-prayer="asr"> <span data-prayer-name="asr">العصر</span></label>
+          <label><input type="checkbox" data-adhan-prayer="maghrib"> <span data-prayer-name="maghrib">المغرب</span></label>
+          <label><input type="checkbox" data-adhan-prayer="isha"> <span data-prayer-name="isha">العشاء</span></label>
         </div>
         <label class="panel-row">
-          <span>مستوى صوت الأذان</span>
+          <span data-i18n="adhanVolume">مستوى صوت الأذان</span>
           <input id="rng-adhan-volume" type="range" min="0" max="100" step="5">
         </label>
-        <button id="btn-stop-adhan" type="button" class="panel-action" hidden>إيقاف الأذان</button>
+        <button id="btn-stop-adhan" type="button" class="panel-action" hidden data-i18n="stopAdhan">إيقاف الأذان</button>
         <label class="panel-row">
-          <span>إشعار عند دخول وقت الصلاة</span>
+          <span data-i18n="prayerNotification">إشعار عند دخول وقت الصلاة</span>
           <input id="chk-prayer-notification" type="checkbox">
         </label>
         <label class="panel-row">
-          <span>تنبيه قبل الصلاة بربع ساعة</span>
+          <span data-i18n="reminder">تنبيه قبل الصلاة بربع ساعة</span>
           <input id="chk-reminder" type="checkbox">
         </label>
         <label class="panel-row">
-          <span>التوقيت الصيفي</span>
+          <span data-i18n="dst">التوقيت الصيفي</span>
           <select id="sel-dst-mode">
-            <option value="auto">تلقائي</option>
-            <option value="on">مفعّل</option>
-            <option value="off">معطّل</option>
+            <option value="auto" data-i18n="dstAuto">تلقائي</option>
+            <option value="on" data-i18n="dstOn">مفعّل</option>
+            <option value="off" data-i18n="dstOff">معطّل</option>
           </select>
         </label>
         <label class="panel-row">
-          <span>حساب العصر</span>
+          <span data-i18n="asrCalc">حساب العصر</span>
           <select id="sel-asr-school">
-            <option value="0">القياسي (مصر)</option>
-            <option value="1">الحنفي</option>
+            <option value="0" data-i18n="asrStandard">القياسي (مصر)</option>
+            <option value="1" data-i18n="asrHanafi">الحنفي</option>
           </select>
         </label>
+      </div>
+      <div class="panel-settings">
+        <label class="panel-row">
+          <span data-i18n="language">لغة الواجهة</span>
+          <select id="sel-language">
+            <option value="ar">العربية</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label class="panel-row">
+          <span data-i18n="calcMethod">طريقة الحساب</span>
+          <select id="sel-calc-method"></select>
+        </label>
+        <label class="panel-row">
+          <span data-i18n="muezzin">المؤذن</span>
+          <select id="sel-muezzin"></select>
+        </label>
+        <label class="panel-row">
+          <span data-i18n="theme">المظهر</span>
+          <select id="sel-theme">
+            <option value="dark" data-i18n="themeDark">داكن</option>
+            <option value="light" data-i18n="themeLight">فاتح</option>
+          </select>
+        </label>
+        <label class="panel-row">
+          <span data-i18n="fontSize">حجم الخط</span>
+          <input id="rng-font-scale" type="range" min="85" max="130" step="5">
+        </label>
+        <label class="panel-row">
+          <span data-i18n="hijriAdjust">تعديل التاريخ الهجري</span>
+          <select id="sel-hijri-adjust">
+            <option value="-1" data-i18n="hijriMinus">يوم أقل</option>
+            <option value="0" data-i18n="hijriZero">بدون تعديل</option>
+            <option value="1" data-i18n="hijriPlus">يوم أكثر</option>
+          </select>
+        </label>
+        <div class="panel-row panel-offsets" role="group" aria-label="تعديل يدوي بالدقائق">
+          <span data-i18n="offsets">تعديل يدوي بالدقائق</span>
+          <div id="offset-rows"></div>
+          <button id="btn-reset-offsets" type="button" class="panel-action" data-i18n="resetOffsets">تصفير التعديلات</button>
+        </div>
       </div>
       <!-- Shell state (autostart / tray) lives in the panel only,
            never as a status sentence on the widget face. -->
@@ -95,16 +137,17 @@
     <!-- Right-click menu: the control path when the tray icon is
          hidden. Checkmarks reflect real OS/tray state from Rust. -->
     <nav id="context-menu" class="context-menu" hidden aria-label="قائمة ميقات">
-      <button type="button" data-action="toggle-widget"><span class="check"></span>إظهار/إخفاء الويدجيت</button>
-      <button type="button" data-action="location"><span class="check"></span>الموقع والإعدادات</button>
-      <button type="button" data-action="stop-adhan" id="menu-stop-adhan" hidden><span class="check"></span>إيقاف الأذان</button>
-      <button type="button" data-action="autostart"><span class="check" data-check="autostart"></span>التشغيل مع بدء النظام</button>
-      <button type="button" data-action="tray"><span class="check" data-check="tray_visible"></span>إظهار أيقونة الشريط</button>
-      <button type="button" data-action="quit"><span class="check"></span>إغلاق</button>
+      <button type="button" data-action="toggle-widget"><span class="check"></span><span data-i18n="toggleWidget">إظهار/إخفاء الويدجيت</span></button>
+      <button type="button" data-action="location"><span class="check"></span><span data-i18n="locationSettings">الموقع والإعدادات</span></button>
+      <button type="button" data-action="stop-adhan" id="menu-stop-adhan" hidden><span class="check"></span><span data-i18n="stopAdhan">إيقاف الأذان</span></button>
+      <button type="button" data-action="autostart"><span class="check" data-check="autostart"></span><span data-i18n="autostart">التشغيل مع بدء النظام</span></button>
+      <button type="button" data-action="tray"><span class="check" data-check="tray_visible"></span><span data-i18n="trayIcon">إظهار أيقونة الشريط</span></button>
+      <button type="button" data-action="quit"><span class="check"></span><span data-i18n="quit">إغلاق</span></button>
       <p id="menu-error" class="menu-error" role="status"></p>
     </nav>
   </main>
   <script src="logic.js"></script>
+  <script src="i18n.js"></script>
   <script src="settings.js"></script>
   <script src="app.js"></script>
 </body>

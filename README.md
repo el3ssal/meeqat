@@ -1,7 +1,7 @@
 # Meeqat — ميقات
 
-A calm prayer-times widget that lives on your desktop (Windows & macOS).
-Frameless, deep navy, Arabic interface, one job: show today's prayer times
+A calm prayer-times widget that lives on your desktop (Windows, macOS & Linux).
+Frameless, deep navy, Arabic/English interface, one job: show today's prayer times
 and a live `HH:MM:SS` countdown to the next prayer.
 
 ![Meeqat](verification/wide.png)
@@ -48,10 +48,24 @@ and a live `HH:MM:SS` countdown to the next prayer.
 - **Offline-friendly** — when online, Meeqat downloads the current and next
   month of prayer times and caches them locally, so it keeps working fully
   offline for the upcoming days.
-- **Calculation method** — Egyptian General Authority of Survey
-  (Aladhan `method=5`). Asr calculation defaults to the standard
-  (Egypt) school and can be switched to Hanafi in the location panel;
-  changing it refetches times (needs internet once).
+- **Calculation methods worldwide** — auto-selected by your location's
+  country (Egypt → Egyptian General Authority `method=5`, Saudi Arabia →
+  Umm Al-Qura, North America → ISNA, Turkey → Diyanet, Indonesia →
+  KEMENAG, and more; unlisted countries use Muslim World League), with a
+  manual override in the panel. Asr calculation defaults to the standard
+  (Egypt) school and can be switched to Hanafi; changing method or
+  school refetches times (needs internet once) and never shows
+  wrong-method times offline.
+- **Arabic / English interface** — full UI in both languages (Arabic
+  default), including panel, menus and notifications.
+- **Manual minute offsets** per prayer (-30..+30) to match your local
+  mosque, applied to display, countdown, reminder and adhan.
+- **Hijri date** shown quietly under the times, with a ±1 day
+  adjustment for local moon sighting.
+- **Themes + font size** — dark (the original look) or a calm light
+  variant, and an independent font-size setting.
+- **Linux build** — AppImage and .deb produced by CI alongside the
+  Windows and macOS builds.
 - **Adhan + notifications** — a full embedded adhan plays at each
   prayer time (Fajr has its own recording, with «الصلاة خير من النوم»),
   with a notification whose click / «إيقاف الأذان» button stops it.

@@ -232,6 +232,31 @@
     return out;
   }
 
+  // Per-prayer manual minute offsets (-30..+30): shift each key by
+  // its own offset (may cross midnight). Display, countdown,
+  // reminder and adhan all consume the shifted days.
+  function applyOffsets(days, offsets) {
+    if (!days || !offsets) return days;
+    var any = Object.keys(offsets).some(function (k) { return offsets[k]; });
+    if (!any) return days;
+    var out = {};
+    Object.keys(days).sort().forEach(function (dk) {
+      var parts = dk.split('-').map(Number);
+      var base = new Date(parts[0], parts[1] - 1, parts[2]);
+      Object.keys(days[dk]).forEach(function (key) {
+        var mins = parseTimeToMinutes(days[dk][key]);
+        if (mins === null) return;
+        var total = mins + (offsets[key] || 0);
+        var dayOffset = Math.floor(total / 1440);
+        var within = total - dayOffset * 1440;
+        var ndk = dateKey(addDays(base, dayOffset));
+        if (!out[ndk]) out[ndk] = {};
+        out[ndk][key] = pad2(Math.floor(within / 60)) + ':' + pad2(within % 60);
+      });
+    });
+    return out;
+  }
+
   var api = {
     PRAYERS: PRAYERS, NAMES_AR: NAMES_AR,
     FALLBACK_TODAY: FALLBACK_TODAY, FALLBACK_TOMORROW_FAJR: FALLBACK_TOMORROW_FAJR,
@@ -242,7 +267,7 @@
     computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow,
     reminderDue: reminderDue, prayerDue: prayerDue, adhanKind: adhanKind,
     tzOffsetMinutes: tzOffsetMinutes, dstShiftMinutes: dstShiftMinutes,
-    shiftDays: shiftDays
+    shiftDays: shiftDays, applyOffsets: applyOffsets
   };
   global.PrayerLogic = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

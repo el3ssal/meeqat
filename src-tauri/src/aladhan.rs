@@ -1,12 +1,17 @@
-//! Aladhan API client. HTTPS only, fixed host, method=5 (Egyptian General
-//! Authority of Survey). Responses are validated day-by-day before caching;
-//! anything unexpected is an error, never a guessed time.
-use crate::cache::{day_is_valid, normalize_time, valid_timezone, Cache, DayTimes, Location};
+//! Aladhan API client. HTTPS only, fixed host, calculation method
+//! per settings (auto by country; Egypt=5 default). Responses are
+//! validated day-by-day before caching; anything unexpected is an
+//! error, never a guessed time. Method ids verified against
+//! api.aladhan.com/v1/methods (cache::METHOD_IDS).
+use crate::cache::{
+    country_for_timezone, day_is_valid, normalize_time, valid_method, valid_timezone, Cache,
+    DayTimes, Location,
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-pub const METHOD: u32 = 5;
+pub const DEFAULT_METHOD: u32 = 5;
 const HOST: &str = "https://api.aladhan.com";
 const MAX_BODY_BYTES: usize = 2_000_000;
 
@@ -61,11 +66,16 @@ struct ApiGregorian {
     date: String,
 }
 
-pub fn month_url(location: &Location, year: i32, month: u32, school: u32) -> String {
+pub fn month_url(location: &Location, year: i32, month: u32, school: u32, method: u32) -> String {
     let school = if school == 1 { 1 } else { 0 };
+    let method = if valid_method(method) {
+        method
+    } else {
+        DEFAULT_METHOD
+    };
     match location {
         Location::City { city, country } => format!(
-            "{HOST}/v1/calendarByCity/{year}/{month}?city={}&country={}&method={METHOD}&school={school}",
+            "{HOST}/v1/calendarByCity/{year}/{month}?city={}&country={}&method={method}&school={school}",
             url_encode(city.trim()),
             url_encode(country.trim())
         ),
@@ -73,7 +83,7 @@ pub fn month_url(location: &Location, year: i32, month: u32, school: u32) -> Str
         // with latitude/longitude query params (there is no
         // "calendarByCoordinates" path in the public API).
         Location::Coords { latitude, longitude } => format!(
-            "{HOST}/v1/calendar/{year}/{month}?latitude={latitude}&longitude={longitude}&method={METHOD}&school={school}"
+            "{HOST}/v1/calendar/{year}/{month}?latitude={latitude}&longitude={longitude}&method={method}&school={school}"
         ),
     }
 }
@@ -116,12 +126,13 @@ fn days_in_month(year: i32, month: u32) -> usize {
 }
 
 /// Parse + fully validate one month: exact day count for the requested
-/// month, every date inside it, no duplicates, method=5, one timezone.
+/// month, every date inside it, no duplicates, requested method, one timezone.
 /// Returns (days, timezone). A truncated/short month never replaces cache.
 pub fn parse_calendar(
     body: &str,
     year: i32,
     month: u32,
+    method: u32,
 ) -> Result<(BTreeMap<String, DayTimes>, String), String> {
     let resp: ApiResponse = serde_json::from_str(body).map_err(|_| "bad_response".to_string())?;
     if resp.code != 200 || resp.data.len() != days_in_month(year, month) {
@@ -130,7 +141,7 @@ pub fn parse_calendar(
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
     for entry in resp.data {
-        if entry.meta.method.id != METHOD || !valid_timezone(&entry.meta.timezone) {
+        if entry.meta.method.id != method || !valid_timezone(&entry.meta.timezone) {
             return Err("bad_response".into());
         }
         if timezone.is_empty() {
@@ -178,8 +189,14 @@ pub async fn fetch_cache(
     year: i32,
     month: u32,
     school: u32,
+    method: u32,
 ) -> Result<Cache, String> {
     let school = if school == 1 { 1 } else { 0 };
+    let method = if valid_method(method) {
+        method
+    } else {
+        DEFAULT_METHOD
+    };
     location.validate()?;
     if !(1..=12).contains(&month) || !(2000..=2100).contains(&year) {
         return Err("invalid_location".into());
@@ -193,7 +210,7 @@ pub async fn fetch_cache(
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
     for (y, m) in [(year, month), (next_year, next_month)] {
-        let url = month_url(location, y, m, school);
+        let url = month_url(location, y, m, school, method);
         let resp = client
             .get(&url)
             .send()
@@ -223,7 +240,7 @@ pub async fn fetch_cache(
             buf.extend_from_slice(&chunk);
         }
         let body = String::from_utf8(buf).map_err(|_| "bad_response".to_string())?;
-        let (month_days, month_tz) = parse_calendar(&body, y, m)?;
+        let (month_days, month_tz) = parse_calendar(&body, y, m, method)?;
         if timezone.is_empty() {
             timezone = month_tz;
         } else if timezone != month_tz {
@@ -238,10 +255,15 @@ pub async fn fetch_cache(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let country = match location {
+        Location::City { country, .. } => Some(country.clone()),
+        Location::Coords { .. } => country_for_timezone(&timezone).map(|c| c.to_string()),
+    };
     Ok(Cache {
         location: location.clone(),
-        method: METHOD,
+        method,
         school,
+        country,
         timezone,
         fetched_at_unix,
         days,
@@ -267,7 +289,7 @@ mod tests {
 
     #[test]
     fn parses_calendar_and_strips_timezone_suffixes() {
-        let (days, tz) = parse_calendar(&sample_month(), 2026, 12).unwrap();
+        let (days, tz) = parse_calendar(&sample_month(), 2026, 12, 5).unwrap();
         assert_eq!(tz, "Africa/Cairo");
         assert_eq!(days.len(), 31);
         let day = &days["2026-12-22"];
@@ -277,11 +299,11 @@ mod tests {
 
     #[test]
     fn rejects_error_code_and_garbage() {
-        assert!(parse_calendar(r#"{"code":404,"data":[]}"#, 2026, 12).is_err());
-        assert!(parse_calendar("not json", 2026, 12).is_err());
-        assert!(parse_calendar(r#"{"code":200,"data":[]}"#, 2026, 12).is_err());
+        assert!(parse_calendar(r#"{"code":404,"data":[]}"#, 2026, 12, 5).is_err());
+        assert!(parse_calendar("not json", 2026, 12, 5).is_err());
+        assert!(parse_calendar(r#"{"code":200,"data":[]}"#, 2026, 12, 5).is_err());
         // Truncated month and wrong month are rejected.
-        assert!(parse_calendar(&sample_month(), 2026, 11).is_err());
+        assert!(parse_calendar(&sample_month(), 2026, 11, 5).is_err());
     }
 
     #[test]
@@ -290,17 +312,17 @@ mod tests {
             city: "Benha City".into(),
             country: "Egypt".into(),
         };
-        let url = month_url(&city, 2026, 12, 0);
+        let url = month_url(&city, 2026, 12, 0, 5);
         assert!(url.starts_with("https://api.aladhan.com/v1/calendarByCity/2026/12?"));
         assert!(url.contains("city=Benha%20City"));
         assert!(url.ends_with("method=5&school=0"));
-        assert!(month_url(&city, 2026, 12, 1).ends_with("method=5&school=1"));
+        assert!(month_url(&city, 2026, 12, 1, 4).ends_with("method=4&school=1"));
         // Junk school normalizes to standard.
-        assert!(month_url(&city, 2026, 12, 9).ends_with("school=0"));
+        assert!(month_url(&city, 2026, 12, 9, 99).ends_with("method=5&school=0"));
         let coords = Location::Coords {
             latitude: 30.46,
             longitude: 31.18,
         };
-        assert!(month_url(&coords, 2026, 12, 0).contains("/v1/calendar/2026/12?latitude=30.46"));
+        assert!(month_url(&coords, 2026, 12, 0, 5).contains("/v1/calendar/2026/12?latitude=30.46"));
     }
 }
