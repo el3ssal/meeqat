@@ -53,11 +53,11 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            args: --bundles nsis
+            args: --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
           - platform: macos-latest
-            args: --bundles app,dmg
+            args: --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
           - platform: ubuntu-latest
-            args: --bundles appimage,deb
+            args: --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
