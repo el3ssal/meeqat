@@ -1,5 +1,6 @@
 mod aladhan;
 mod cache;
+mod desktop;
 
 use cache::{AdhanPrayers, Cache, Location, Offsets, Settings, Store, TrackingDay};
 use serde::Serialize;
@@ -321,17 +322,29 @@ async fn load_state(
             });
             return Ok(payload(&cached, &settings, "cache"));
         }
-        // Cache expired for today: try live, else hand back the stale cache
-        // (frontend renders dashes rather than invented times).
-        if let Ok(fresh) = fetch_effective(&cached.location, year, month, &settings).await {
-            if save_cache_guarded(&state, generation, &fresh) {
-                return Ok(payload(&fresh, &settings, "live"));
-            }
-            // A location change won during the fetch: serve its cache.
-            if let Some(current) = state.store.load_cache() {
-                return Ok(payload(&current, &settings, "cache"));
-            }
-            return Ok(payload(&fresh, &settings, "live"));
+        // Cache expired for today: NEVER await the network here —
+        // first-open slowness (Ahmed's PC test) was this await plus
+        // the frontend waiting on it before first render. Serve the
+        // cache now (local calc covers today), refresh in background.
+        {
+            let location = cached.location.clone();
+            let bg_settings = settings.clone();
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(fresh) = fetch_effective(&location, year, month, &bg_settings).await {
+                    let current = handle.state::<AppState>();
+                    if save_cache_guarded(&current, generation, &fresh) {
+                        let _ = handle.emit(
+                            "times-updated",
+                            serde_json::json!({
+                                "days": fresh.days,
+                                "location_label": fresh.location.label(),
+                                "timezone": fresh.timezone,
+                            }),
+                        );
+                    }
+                }
+            });
         }
         if cached.school == settings.asr_school && cached.method == want_method {
             return Ok(payload(&cached, &settings, "cache"));
@@ -349,28 +362,39 @@ async fn load_state(
             method: cached.method,
         });
     }
-    // First run: default Benha, silently.
-    match fetch_effective(&default_location(), year, month, &settings).await {
-        Ok(fresh) => {
-            if save_cache_guarded(&state, generation, &fresh) {
-                Ok(payload(&fresh, &settings, "live"))
-            } else if let Some(current) = state.store.load_cache() {
-                Ok(payload(&current, &settings, "cache"))
-            } else {
-                Ok(payload(&fresh, &settings, "live"))
+    // First run: default Benha, silently — but never block first
+    // paint on the network. Local calc renders immediately from the
+    // fallback coordinates; the fetch lands via times-updated.
+    {
+        let bg_settings = settings.clone();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(fresh) = fetch_effective(&default_location(), year, month, &bg_settings).await
+            {
+                let current = handle.state::<AppState>();
+                if save_cache_guarded(&current, generation, &fresh) {
+                    let _ = handle.emit(
+                        "times-updated",
+                        serde_json::json!({
+                            "days": fresh.days,
+                            "location_label": fresh.location.label(),
+                            "timezone": fresh.timezone,
+                        }),
+                    );
+                }
             }
-        }
-        Err(_) => Ok(StatePayload {
-            days: BTreeMap::new(),
-            location_label: "بنها، مصر".into(),
-            timezone: "Africa/Cairo".into(),
-            scale: settings.scale,
-            source: "fallback".into(),
-            latitude: Some(30.4668),
-            longitude: Some(31.1848),
-            method: effective_method(&settings, &default_location(), None, None),
-        }),
+        });
     }
+    Ok(StatePayload {
+        days: BTreeMap::new(),
+        location_label: "بنها، مصر".into(),
+        timezone: "Africa/Cairo".into(),
+        scale: settings.scale,
+        source: "fallback".into(),
+        latitude: Some(30.4668),
+        longitude: Some(31.1848),
+        method: effective_method(&settings, &default_location(), None, None),
+    })
 }
 
 /// Change location: fetch + cache first; only on success does the new
@@ -1313,9 +1337,27 @@ fn open_settings_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Async on purpose: a sync command runs on the main thread and
+/// building a WebviewWindow there deadlocks on Windows — the frame
+/// appears white/blank, the webview never loads and even the close
+/// button stops responding (Ahmed's PC test, 22 Dec 2026).
 #[tauri::command]
-fn open_settings(app: tauri::AppHandle) {
+async fn open_settings(app: tauri::AppHandle) {
     open_settings_window(&app);
+}
+
+/// Resize from Rust: JS setSize on a non-resizable frameless window
+/// was silently ignored on Windows, so text scaled but the frame
+/// stayed (Ahmed's PC test). Rust set_size moves both together.
+#[tauri::command]
+fn resize_widget(app: tauri::AppHandle, scale: f64) {
+    let scale = scale.clamp(0.35, 2.5);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            (880.0 * scale).round(),
+            (494.0 * scale).round(),
+        )));
+    }
 }
 
 /// Settings window saved something: tell the widget to re-read shell
@@ -1423,7 +1465,7 @@ pub fn run() {
                     let msize0 = monitor.size();
                     let max_scale = (msize0.width as f64 / (880.0 * factor))
                         .min(msize0.height as f64 / (494.0 * factor));
-                    let scale = settings.scale.min(max_scale.max(0.6));
+                    let scale = settings.scale.min(max_scale.max(0.35));
                     if scale < settings.scale {
                         let store = &handle.state::<AppState>().store;
                         if let Err(e) = store.update_settings(|s| s.scale = scale) {
@@ -1566,7 +1608,10 @@ pub fn run() {
                     "stop_adhan" => {
                         let _ = app.emit("stop-adhan", ());
                     }
-                    "settings" => open_settings_window(app),
+                    "settings" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || open_settings_window(&app));
+                    }
                     "quit" => quit_app(app),
                     _ => {}
                 })
@@ -1620,6 +1665,15 @@ pub fn run() {
             if let Some(name) = &settings.monitor_name {
                 move_to_monitor(&handle, name);
             }
+            // DESKTOP PIN (Windows): parent the widget into Explorer's
+            // WorkerW so Show Desktop / swipe-down cannot hide it.
+            // Must run after all setup positioning (child coordinates
+            // become parent-relative). No-op off Windows; falls back
+            // to always-on-bottom if WorkerW is unavailable. See
+            // src/desktop.rs for risks.
+            if let Some(window) = app.get_webview_window("main") {
+                desktop::pin_widget_to_desktop(&window);
+            }
             sync_tray_checks(&handle);
             Ok(())
         })
@@ -1631,11 +1685,10 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            // Clicking the widget must not leave it floating above apps:
-            // re-assert always-on-bottom when it loses focus.
-            WindowEvent::Focused(false) if window.label() == "main" => {
-                let _ = window.set_always_on_bottom(true);
-            }
+            // NOTE: no always-on-bottom re-assert on focus loss: it
+            // fired mid-drag on Windows and froze the widget in place
+            // (Ahmed's PC test). Desktop pinning (desktop.rs) owns
+            // z-order now; show_window re-asserts on explicit show.
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -1665,6 +1718,7 @@ pub fn run() {
             hide_widget,
             quit_widget,
             open_settings,
+            resize_widget,
             notify_settings_changed,
             stop_adhan
         ])

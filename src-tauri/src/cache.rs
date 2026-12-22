@@ -461,7 +461,7 @@ impl Default for Settings {
 impl Settings {
     fn clean(mut self) -> Self {
         self.scale = if self.scale.is_finite() {
-            self.scale.clamp(0.6, 2.0)
+            self.scale.clamp(0.35, 2.5)
         } else {
             1.0
         };

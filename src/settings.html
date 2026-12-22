@@ -10,6 +10,15 @@
   <!-- Separate large settings window (Ahmed, 22 Dec 2026): sidebar
        sections like the reference, content cards, non-modal — the
        widget keeps running behind it and changes apply live. -->
+  <div id="settings-error" hidden style="background:#5b2320;color:#fff;padding:14px 20px;font:16px sans-serif"></div>
+  <script>
+    // Error surfacing: never a silent white window. Inline + tiny so
+    // it runs even if every later script fails.
+    window.addEventListener('error', function (e) {
+      var b = document.getElementById('settings-error');
+      if (b) { b.hidden = false; b.textContent = 'حدث خطأ في نافذة الإعدادات: ' + (e.message || e.type); }
+    });
+  </script>
   <div class="settings-shell">
     <aside class="sidebar">
       <div class="brand">

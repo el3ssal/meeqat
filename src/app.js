@@ -116,9 +116,13 @@
     });
   }
 
+  var hijriCache = { key: null, text: '' };
   function render() {
-    el['hijri-date'].textContent =
-      I.hijriDate(now(), lang(), state.shell.hijri_adjust);
+    var hk = L.dateKey(now()) + '|' + lang() + '|' + state.shell.hijri_adjust;
+    if (hijriCache.key !== hk) {
+      hijriCache = { key: hk, text: I.hijriDate(now(), lang(), state.shell.hijri_adjust) };
+    }
+    el['hijri-date'].textContent = hijriCache.text;
     var st = L.computeState(effectiveDays(), now());
     if (!st) {
       // No usable data (e.g. cache expired while offline): dash
@@ -158,7 +162,11 @@
   // Single wide geometry: 880x494 base, window size = base x scale.
   // Startup reconcile also fixes a saved compact-era window size.
   function resizeWindow() {
-    if (tauri && tauri.window) {
+    // Rust-side resize: JS setSize on the non-resizable frameless
+    // window was silently ignored on Windows (text grew, frame
+    // stayed — Ahmed's PC test). Frame + content move together now.
+    if (invoke) invoke('resize_widget', { scale: state.scale }).catch(function () {});
+    else if (tauri && tauri.window) {
       tauri.window.getCurrentWindow().setSize(new tauri.window.LogicalSize(
         Math.round(880 * state.scale),
         Math.round(494 * state.scale))).catch(function () {});
@@ -169,7 +177,7 @@
 
   var persistTimer = null;
   function applyScale(scale) {
-    state.scale = Math.min(2, Math.max(0.6, scale));
+    state.scale = Math.min(2.5, Math.max(0.35, scale));
     document.documentElement.style.setProperty('--scale', String(state.scale));
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persistSettings, 400);
@@ -464,6 +472,7 @@
     // Drag anywhere on the widget face (not on controls).
     el.widget.addEventListener('mousedown', function (e) {
       if (e.button !== 0) return;
+      e.preventDefault();
       if (e.target.closest('button, input, .grip, .context-menu')) return;
       if (adhanPlaying) { stopAdhan(); return; } // click stops the adhan
       if (tauri && tauri.window) {
@@ -596,6 +605,13 @@
         }
       }).catch(function () {});
     }
+    // First paint IMMEDIATELY with local calc/fallback — never wait
+    // for load_state/network (first-open slowness, Ahmed's PC test).
+    state.days = state.days || L.fallbackDays(now());
+    applyLanguage();
+    applyScale(state.scale);
+    resizeWindow();
+    render();
     ready.then(function () {
       applyLanguage();
       applyScale(state.scale);
@@ -611,9 +627,11 @@
           invoke('check_update').catch(function () {});
         }, 5000);
       }
-      setInterval(render, 1000); // countdown ticks every second, always
-      setInterval(checkReminder, 1000);
-      setInterval(checkPrayerDue, 1000);
+      // One merged tick: render + reminder + adhan checks share the
+      // second instead of three intervals recomputing state.
+      setInterval(function () {
+        render(); checkReminder(); checkPrayerDue();
+      }, 1000);
       if (invoke) {
         // Periodic refresh: hourly + on location-date change, so an
         // always-on widget never dies when its cache window passes.

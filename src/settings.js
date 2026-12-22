@@ -7,7 +7,7 @@
   'use strict';
 
   // raw: parsed JSON object (or anything). Returns a complete settings
-  // object: scale clamped 0.6..2, autostart and tray_visible default
+  // object: scale clamped 0.35..2.5, autostart and tray_visible default
   // true, explicit false respected. A legacy `form` field (compact era)
   // is ignored — there is only the wide form.
   function normalizePrayers(raw) {
@@ -34,7 +34,7 @@
     var s = raw && typeof raw === 'object' ? raw : {};
     var scale = typeof s.scale === 'number' && isFinite(s.scale) ? s.scale : 1;
     return {
-      scale: Math.min(2, Math.max(0.6, scale)),
+      scale: Math.min(2.5, Math.max(0.35, scale)),
       autostart: s.autostart !== false,
       tray_visible: s.tray_visible !== false,
       autostart_error: typeof s.autostart_error === 'string' && s.autostart_error
