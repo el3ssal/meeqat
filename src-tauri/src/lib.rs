@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, State, WindowEvent,
+    Emitter, Manager, PhysicalPosition, Position, State, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as _;
 
@@ -45,7 +45,6 @@ struct StatePayload {
     days: BTreeMap<String, cache::DayTimes>,
     location_label: String,
     timezone: String,
-    form: String,
     scale: f64,
     /// "cache" | "live" | "fallback" (frontend uses embedded Benha fallback)
     source: String,
@@ -64,7 +63,6 @@ fn payload(cache: &Cache, settings: &Settings, source: &str) -> StatePayload {
         days: cache.days.clone(),
         location_label: cache.location.label(),
         timezone: cache.timezone.clone(),
-        form: settings.form.clone(),
         scale: settings.scale,
         source: source.into(),
     }
@@ -129,7 +127,6 @@ async fn load_state(
             days: BTreeMap::new(),
             location_label: "بنها، مصر".into(),
             timezone: "Africa/Cairo".into(),
-            form: settings.form,
             scale: settings.scale,
             source: "fallback".into(),
         }),
@@ -156,15 +153,9 @@ async fn sync_location(
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, form: String, scale: f64) -> Result<(), String> {
+fn save_settings(state: State<'_, AppState>, scale: f64) -> Result<(), String> {
     // update_settings preserves autostart/tray fields (see cache.rs).
-    state
-        .store
-        .update_settings(|s| {
-            s.form = form;
-            s.scale = scale;
-        })
-        .map(|_| ())
+    state.store.update_settings(|s| s.scale = scale).map(|_| ())
 }
 
 /// Query real state: autostart from the OS registration (plugin
@@ -383,6 +374,26 @@ pub fn run() {
                 // Sits on the desktop, below other windows. Tauri config
                 // also sets alwaysOnBottom; this re-asserts at runtime.
                 let _ = window.set_always_on_bottom(true);
+                // Clamp a restored position so the grown 880x494 base
+                // window (x saved scale) never starts off-screen.
+                if let (Ok(Some(monitor)), Ok(pos), Ok(factor)) = (
+                    window.current_monitor(),
+                    window.outer_position(),
+                    window.scale_factor(),
+                ) {
+                    let want_w = (880.0 * settings.scale * factor) as i32;
+                    let want_h = (494.0 * settings.scale * factor) as i32;
+                    let mpos = monitor.position();
+                    let msize = monitor.size();
+                    let max_x = mpos.x + (msize.width as i32 - want_w).max(0);
+                    let max_y = mpos.y + (msize.height as i32 - want_h).max(0);
+                    let x = pos.x.clamp(mpos.x, max_x);
+                    let y = pos.y.clamp(mpos.y, max_y);
+                    if x != pos.x || y != pos.y {
+                        let _ =
+                            window.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+                    }
+                }
             }
 
             // Tray menu: show/hide, autostart + tray-icon toggles with

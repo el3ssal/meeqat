@@ -10,17 +10,17 @@
         "alwaysOnBottom": true,
         "decorations": false,
         "focus": false,
-        "height": 300,
+        "height": 494,
         "label": "main",
-        "minHeight": 170,
-        "minWidth": 170,
+        "minHeight": 296,
+        "minWidth": 528,
         "resizable": true,
         "shadow": false,
         "skipTaskbar": true,
         "title": "Meeqat",
         "transparent": true,
         "visibleOnAllWorkspaces": true,
-        "width": 520
+        "width": 880
       }
     ],
     "withGlobalTauri": true

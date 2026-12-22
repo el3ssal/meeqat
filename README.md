@@ -4,24 +4,44 @@ A calm prayer-times widget that lives on your desktop (Windows & macOS).
 Frameless, deep navy, Arabic interface, one job: show today's prayer times
 and a live `HH:MM:SS` countdown to the next prayer.
 
-![Meeqat wide form](verification/wide.png)
+![Meeqat](verification/wide.png)
 
-![Meeqat compact form](verification/compact.png)
-
-*Verification renders of the two forms (embedded fallback data).*
+*Verification render (embedded fallback data).*
 
 ## Features
 
-- **Two forms** — a wide form with all six times (Fajr, Sunrise, Dhuhr, Asr,
-  Maghrib, Isha) and a compact square form focused on the next prayer.
-  Switch with the small toggle on the widget.
+- **One wide form** — all six times (Fajr, Sunrise, Dhuhr, Asr, Maghrib,
+  Isha) in two columns, with the next prayer and countdown in the header
+  pill. (A compact form existed in early development and was removed
+  entirely on 22 Dec 2026 at the maintainer's decision.)
 - **Live countdown** to the next of the five prayers, ticking every second.
   Sunrise is shown but is never the countdown target; after Isha the
   countdown targets tomorrow's Fajr.
 - **Sits on the desktop** — frameless, transparent corners, no taskbar icon,
   below other windows. Drag it anywhere, resize with the corner grip or
-  Ctrl+mouse-wheel. Position, size, form, and location are remembered.
-- **Tray icon** to show/hide or quit. Single instance.
+  Ctrl+mouse-wheel. Position, size, and location are remembered.
+- **Starts with your computer** — autostart is ON by default from the first
+  run (Windows + macOS). Turn it off any time from the right-click menu on
+  the widget or the tray menu («التشغيل مع بدء النظام»); Meeqat will never
+  turn it back on by itself, and turning it off in your OS settings is
+  respected too. To verify on Windows: **Settings → Apps → Startup** or
+  **Task Manager → Startup apps** — look for **Meeqat**, shown as enabled.
+  On macOS it registers as a Launch Agent (System Settings → General →
+  Login Items shows background items). Notes: if you move the portable
+  Windows exe after registration, the startup entry still points at the
+  old path until you toggle autostart off/on in Meeqat; running Meeqat
+  once as administrator may create a machine-wide (HKLM) startup entry
+  that a later non-elevated toggle-off cannot remove — Meeqat verifies
+  after every toggle and shows the failure in the location panel
+  instead of pretending it worked; uninstalling does not remove the
+  startup entry/Launch Agent, so turn autostart off before uninstalling
+  if you want it gone.
+- **Tray icon** to show/hide or quit — and you can hide the tray icon
+  entirely («إظهار أيقونة الشريط» in the right-click or tray menu). With the
+  tray hidden you stay in control two ways: **right-click the widget**
+  (show/hide, location, autostart, tray icon, quit), or
+  **launch Meeqat again** while it is running, which shows the widget
+  without changing your tray preference. Single instance.
 - **Location** — defaults to Benha, Egypt on first run. Change it from the
   pin button: use your current location, or search by city + country.
   No preset-city list.
@@ -50,7 +70,11 @@ previous location's times and says so in the location panel.
 Early development. Windows/macOS builds are produced by GitHub Actions;
 installers are currently unsigned (macOS ad-hoc signed, Apple Silicon), so
 your OS may warn on first launch. The Windows installer downloads the
-WebView2 runtime at install time if it is not already present.
+WebView2 runtime at install time if it is not already present. Autostart
+registration, tray hide/show, and the right-click menu still need
+verification on a real Windows/macOS machine with the first test build.
+The program icon was supplied by the maintainer (Kaaba on an off-white
+rounded tile, approved 22 Dec 2026).
 
 ## Build from source
 
@@ -66,7 +90,9 @@ npm run tauri build    # produce installers for your OS
 ## Tech
 
 Rust + Tauri 2 core (fetch/cache/tray/window behavior), vanilla
-HTML/CSS/JS frontend (no framework, no bundler, no CDN, no web fonts).
+HTML/CSS/JS frontend (no framework, no bundler, no CDN). IBM Plex
+Sans Arabic (300/400/500/700, subset woff2, SIL OFL 1.1 — see
+`src/fonts/OFL.txt`) is embedded locally; no runtime font downloads.
 Countdown logic lives in one pure JS module with Node tests; Rust unit
 tests cover cache parsing/validation and the API client.
 

@@ -5,10 +5,10 @@
      never fetches prayer times itself and never invents times.
    - Plain-browser dev path (no Tauri): embedded fallback data + localStorage,
      same rendering code. Used for screenshot verification; clearly dev-only.
-   - No innerHTML with API/user strings: textContent everywhere. The only
-     innerHTML use is the constant, hand-written prayer icons below. */
+   - No innerHTML with API/user strings: textContent everywhere. */
 (function () {
   var L = window.PrayerLogic;
+  var S = window.MeeqatSettings;
   var tauri = window.__TAURI__ || null;
   var invoke = tauri && tauri.core ? tauri.core.invoke : null;
   var params = invoke ? new URLSearchParams() : new URLSearchParams(location.search); // dev params, browser only
@@ -17,28 +17,19 @@
     days: null,            // { 'YYYY-MM-DD': {fajr,...} }
     locationLabel: 'بنها، مصر',
     timezone: 'Africa/Cairo',
-    form: 'wide',
-    scale: 1
+    scale: 1,
+    // Real autostart/tray state from Rust (dev path: local defaults).
+    shell: { autostart: true, tray_visible: true, autostart_error: null, tray_error: null }
   };
 
   var el = {};
-  ['widget', 'wide', 'compact', 'wide-next-name', 'wide-countdown',
-   'col-right', 'col-left', 'compact-next-name', 'compact-icon',
-   'compact-next-time', 'compact-countdown', 'btn-location', 'btn-form',
+  ['widget', 'wide', 'wide-next-name', 'wide-countdown',
+   'col-right', 'col-left', 'count-main', 'count-sec', 'btn-location',
    'grip', 'panel', 'btn-panel-close', 'panel-current-label',
    'btn-current-location', 'input-city', 'input-country', 'btn-search',
-   'panel-message'].forEach(function (id) { el[id] = document.getElementById(id); });
+   'panel-message', 'panel-shell-status', 'context-menu',
+   'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
 
-  // Constant icons (coral/white filled). Isha: coral crescent + white cloud,
-  // matching the reference design. Others vary by prayer.
-  var CORAL = '#f26d5b';
-  var ICONS = {
-    fajr: '<svg viewBox="0 0 48 48"><path fill="' + CORAL + '" d="M14 34a10 10 0 0 1 20 0z"/><path fill="#fff" d="M6 38h36v4H6z"/><path stroke="#fff" stroke-width="3" stroke-linecap="round" d="M24 10v6M10 16l4 4M38 16l-4 4"/></svg>',
-    dhuhr: '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="10" fill="' + CORAL + '"/><path stroke="#fff" stroke-width="3" stroke-linecap="round" d="M24 4v6M24 38v6M4 24h6M38 24h6M10 10l4 4M34 34l4 4M38 10l-4 4M14 34l-4 4"/></svg>',
-    asr: '<svg viewBox="0 0 48 48"><circle cx="24" cy="28" r="9" fill="' + CORAL + '"/><path stroke="#fff" stroke-width="3" stroke-linecap="round" d="M24 8v5M8 16l4 3M40 16l-4 3"/><path fill="#fff" d="M6 42h36v3H6z"/></svg>',
-    maghrib: '<svg viewBox="0 0 48 48"><path fill="' + CORAL + '" d="M14 36a10 10 0 0 1 20 0z"/><path fill="#fff" d="M6 40h36v4H6z"/><path stroke="#fff" stroke-width="3" stroke-linecap="round" d="M24 12v6M12 18l3 3M36 18l-3 3"/></svg>',
-    isha: '<svg viewBox="0 0 48 48"><path fill="' + CORAL + '" d="M33 4a15 15 0 1 0 11 19A17 17 0 0 1 33 4z"/><path fill="#fff" d="M14 44a8 8 0 0 1-1-15.9A10 10 0 0 1 32 30a7 7 0 0 1-2 14z"/></svg>'
-  };
 
   function now() {
     var devNow = params.get('now'); // dev-only deterministic screenshots
@@ -61,6 +52,7 @@
         row.className = 'row' + (key === 'sunrise' ? ' sunrise' : '');
         row.dataset.key = key;
         var name = document.createElement('span');
+        name.className = 'name';
         name.textContent = L.NAMES_AR[key];
         var time = document.createElement('span');
         time.className = 'time';
@@ -78,17 +70,15 @@
     if (!st) {
       // No usable data (e.g. cache expired while offline): keep last frame
       // shape, show dashes rather than invented times.
-      el['wide-countdown'].textContent = '--:--:--';
-      el['compact-countdown'].textContent = '--:--:--';
+      el['count-main'].textContent = '--:--';
+      el['count-sec'].textContent = ':--';
       return;
     }
     var name = L.NAMES_AR[st.nextKey];
     el['wide-next-name'].textContent = name;
-    el['wide-countdown'].textContent = L.formatCountdown(st.secondsLeft);
-    el['compact-next-name'].textContent = name;
-    el['compact-next-time'].textContent = L.format12h(st.nextTime24);
-    el['compact-countdown'].textContent = L.formatCountdown(st.secondsLeft);
-    el['compact-icon'].innerHTML = ICONS[st.nextKey]; // constant string only
+    var parts = L.splitCountdown(st.secondsLeft);
+    el['count-main'].textContent = parts.main;
+    el['count-sec'].textContent = ':' + parts.seconds;
     document.querySelectorAll('.row').forEach(function (row) {
       var key = row.dataset.key;
       row.querySelector('.time').textContent = L.format12h(st.today[key]);
@@ -96,18 +86,13 @@
     });
   }
 
-  function applyForm(form, resizeWindow) {
-    state.form = form === 'compact' ? 'compact' : 'wide';
-    el.wide.hidden = state.form !== 'wide';
-    el.compact.hidden = state.form !== 'compact';
-    el.widget.className = 'widget form-' + state.form;
-    if (resizeWindow && tauri && tauri.window) {
-      var win = tauri.window.getCurrentWindow();
-      var size = state.form === 'wide'
-        ? { width: 520, height: 300 } : { width: 300, height: 380 };
-      win.setSize(new tauri.window.LogicalSize(
-        Math.round(size.width * state.scale),
-        Math.round(size.height * state.scale))).catch(function () {});
+  // Single wide geometry: 880x494 base, window size = base x scale.
+  // Startup reconcile also fixes a saved compact-era window size.
+  function resizeWindow() {
+    if (tauri && tauri.window) {
+      tauri.window.getCurrentWindow().setSize(new tauri.window.LogicalSize(
+        Math.round(880 * state.scale),
+        Math.round(494 * state.scale))).catch(function () {});
     }
     persistSettings();
   }
@@ -119,20 +104,81 @@
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persistSettings, 400);
   }
-  // One geometry model: scale-driven. Grip and Ctrl+wheel change scale;
-  // the window size always follows form base size x scale.
-  function resizeToScale() { applyForm(state.form, true); }
+  // Grip and Ctrl+wheel change scale; window size follows base x scale.
+  function resizeToScale() { resizeWindow(); }
 
   function persistSettings() {
     if (invoke) {
-      invoke('save_settings', { form: state.form, scale: state.scale })
+      // Rust preserves autostart/tray fields on this save (cache.rs).
+      invoke('save_settings', { scale: state.scale })
         .catch(function () {});
     } else {
       try {
-        localStorage.setItem('meeqat-settings',
-          JSON.stringify({ form: state.form, scale: state.scale }));
+        localStorage.setItem('meeqat-settings', JSON.stringify({
+          scale: state.scale,
+          autostart: state.shell.autostart, tray_visible: state.shell.tray_visible
+        }));
       } catch (e) { /* dev path only */ }
     }
+  }
+
+  // ---- Shell state: autostart + tray (context menu / panel only) ----
+  function renderShell() {
+    document.querySelectorAll('[data-check]').forEach(function (span) {
+      span.textContent = state.shell[span.dataset.check] ? '✓' : '';
+    });
+    var err = state.shell.autostart_error || state.shell.tray_error;
+    el['menu-error'].textContent = err ? 'حصلت مشكلة: ' + err : '';
+    var line = 'التشغيل مع بدء النظام: ' + (state.shell.autostart ? 'مفعّل' : 'غير مفعّل')
+      + ' · أيقونة الشريط: ' + (state.shell.tray_visible ? 'ظاهرة' : 'مخفية');
+    el['panel-shell-status'].textContent = '';
+    el['panel-shell-status'].appendChild(document.createTextNode(line));
+    if (err) {
+      var span = document.createElement('span');
+      span.className = 'shell-error';
+      span.textContent = ' · حصلت مشكلة: ' + err;
+      el['panel-shell-status'].appendChild(span);
+    }
+  }
+  function applyShell(payload) {
+    var n = S.normalizeSettings(payload || {});
+    state.shell = {
+      autostart: n.autostart, tray_visible: n.tray_visible,
+      autostart_error: n.autostart_error, tray_error: n.tray_error
+    };
+    renderShell();
+  }
+  // Re-query real state from Rust every time a menu/panel opens, so
+  // checkmarks never drift from the OS registration / tray visibility.
+  function refreshShell() {
+    if (!invoke) { renderShell(); return Promise.resolve(); }
+    return invoke('get_shell_state').then(applyShell).catch(function () {});
+  }
+  function toggleShell(kind) {
+    var command = kind === 'autostart' ? 'set_autostart' : 'set_tray_visible';
+    var arg = kind === 'autostart'
+      ? { enabled: !state.shell.autostart }
+      : { visible: !state.shell.tray_visible };
+    if (!invoke) { // dev path: flip local state only
+      state.shell[kind === 'autostart' ? 'autostart' : 'tray_visible'] =
+        !state.shell[kind === 'autostart' ? 'autostart' : 'tray_visible'];
+      renderShell();
+      persistSettings();
+      return;
+    }
+    invoke(command, arg).then(applyShell).catch(function () { refreshShell(); });
+  }
+
+  function closeContextMenu() { el['context-menu'].hidden = true; }
+  function openContextMenu(clientX, clientY) {
+    refreshShell();
+    var menu = el['context-menu'];
+    menu.hidden = false;
+    var rect = el.widget.getBoundingClientRect();
+    var x = Math.min(clientX - rect.left, rect.width - menu.offsetWidth - 8);
+    var y = Math.min(clientY - rect.top, rect.height - menu.offsetHeight - 8);
+    menu.style.left = Math.max(8, x) + 'px';
+    menu.style.top = Math.max(8, y) + 'px';
   }
 
   function setPanelMessage(msg) { el['panel-message'].textContent = msg || ''; }
@@ -142,6 +188,7 @@
     setPanelMessage(params.get('msg') === 'offline'
       ? 'محتاج نت أول مرة للموقع ده' : ''); // dev screenshot state
     el.panel.hidden = false;
+    refreshShell(); // panel status line shows real autostart/tray state
   }
   function closePanel() { el.panel.hidden = true; setPanelMessage(''); }
 
@@ -181,9 +228,6 @@
   }
 
   function wireEvents() {
-    el['btn-form'].addEventListener('click', function () {
-      applyForm(state.form === 'wide' ? 'compact' : 'wide', true);
-    });
     el['btn-location'].addEventListener('click', openPanel);
     [el['input-city'], el['input-country']].forEach(function (input) {
       input.addEventListener('keydown', function (e) {
@@ -215,10 +259,45 @@
       }, { timeout: 10000, maximumAge: 600000 });
     });
 
+    // Right-click menu on the widget itself — the control path when
+    // the tray icon is hidden. Native menu stays available inside the
+    // panel text inputs (paste etc.).
+    el.widget.addEventListener('contextmenu', function (e) {
+      if (e.target.closest('input')) return;
+      e.preventDefault();
+      openContextMenu(e.clientX, e.clientY);
+    });
+    el['context-menu'].addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      var action = btn.dataset.action;
+      if (action === 'autostart' || action === 'tray') {
+        toggleShell(action); // menu stays open so the checkmark flip is visible
+        return;
+      }
+      closeContextMenu();
+      if (action === 'toggle-widget') {
+        if (invoke) invoke('hide_widget').catch(function () {});
+      } else if (action === 'location') {
+        openPanel();
+      } else if (action === 'quit') {
+        if (invoke) invoke('quit_widget').catch(function () {});
+      }
+    });
+    document.addEventListener('mousedown', function (e) {
+      if (!el['context-menu'].hidden && !e.target.closest('.context-menu')) {
+        closeContextMenu();
+      }
+    });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeContextMenu();
+    });
+    window.addEventListener('blur', closeContextMenu);
+
     // Drag anywhere on the widget face (not on controls / panel inputs).
     el.widget.addEventListener('mousedown', function (e) {
       if (e.button !== 0) return;
-      if (e.target.closest('button, input, .panel, .grip')) return;
+      if (e.target.closest('button, input, .panel, .grip, .context-menu')) return;
       if (tauri && tauri.window) {
         tauri.window.getCurrentWindow().startDragging().catch(function () {});
       }
@@ -226,6 +305,7 @@
     // Corner grip: drag adjusts scale (RTL: grip at bottom-left, dragging
     // left/down grows). Window size follows via resizeToScale.
     el.grip.addEventListener('mousedown', function (e) {
+      if (e.button !== 0) return;
       e.preventDefault();
       var startX = e.clientX, startY = e.clientY, startScale = state.scale;
       var move = function (ev) {
@@ -267,7 +347,6 @@
     buildRows();
     wireEvents();
     // Dev/screenshot overrides (plain browser only in practice).
-    if (params.get('form')) state.form = params.get('form');
     if (params.get('scale')) state.scale = Number(params.get('scale')) || 1;
 
     var ready;
@@ -282,16 +361,17 @@
             ? result.days : L.fallbackDays(now());
           state.locationLabel = result.location_label;
           if (result.timezone) state.timezone = result.timezone;
-          if (!params.get('form')) state.form = result.form || 'wide';
           if (!params.get('scale')) state.scale = result.scale || 1;
         })
         .catch(function () { state.days = L.fallbackDays(now()); });
     } else {
       // DEV-ONLY plain-browser path: embedded fallback + localStorage.
       try {
-        var saved = JSON.parse(localStorage.getItem('meeqat-settings') || '{}');
-        if (!params.get('form') && saved.form) state.form = saved.form;
-        if (!params.get('scale') && saved.scale) state.scale = saved.scale;
+        var saved = S.normalizeSettings(
+          JSON.parse(localStorage.getItem('meeqat-settings') || '{}'));
+        if (!params.get('scale')) state.scale = saved.scale;
+        state.shell.autostart = saved.autostart;
+        state.shell.tray_visible = saved.tray_visible;
       } catch (e) { /* ignore */ }
       state.days = L.fallbackDays(now());
       ready = Promise.resolve();
@@ -308,9 +388,14 @@
     }
     ready.then(function () {
       applyScale(state.scale);
-      applyForm(state.form, true); // reconcile window size with form x scale
+      resizeWindow(); // reconcile window size with base x scale
       render();
+      refreshShell();
       if (params.get('panel') === '1') openPanel();
+      if (params.get('menu') === '1') { // dev screenshot state
+        var r = el.widget.getBoundingClientRect();
+        openContextMenu(r.left + r.width / 2, r.top + 24);
+      }
       setInterval(render, 1000); // countdown ticks every second, always
       if (invoke) {
         // Periodic refresh: hourly + on location-date change, so an

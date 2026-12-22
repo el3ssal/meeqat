@@ -61,6 +61,13 @@
     return pad2(h) + ':' + pad2(m) + ':' + pad2(s);
   }
 
+  // Presentation split for the pill countdown: HH:MM large, seconds
+  // smaller (prototype look) — value/ticking unchanged.
+  function splitCountdown(totalSeconds) {
+    var full = formatCountdown(totalSeconds);
+    return { main: full.slice(0, 5), seconds: full.slice(6) };
+  }
+
   function dayIsValid(day) {
     if (!day) return false;
     var keys = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
@@ -135,7 +142,8 @@
     FALLBACK_TODAY: FALLBACK_TODAY, FALLBACK_TOMORROW_FAJR: FALLBACK_TOMORROW_FAJR,
     pad2: pad2, dateKey: dateKey, addDays: addDays,
     parseTimeToMinutes: parseTimeToMinutes, format12h: format12h,
-    formatCountdown: formatCountdown, dayIsValid: dayIsValid,
+    formatCountdown: formatCountdown, splitCountdown: splitCountdown,
+    dayIsValid: dayIsValid,
     computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow
   };
   global.PrayerLogic = api;

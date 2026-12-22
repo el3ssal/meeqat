@@ -1,0 +1,30 @@
+// Pure settings normalization — mirror of Rust `parse_settings`/`clean`
+// in src-tauri/src/cache.rs (same defaults, same test cases both sides).
+// The Rust copy is authoritative in the shipped app; this copy serves the
+// plain-browser dev path (localStorage) and defensive normalization of
+// shell-state payloads. No DOM, no network, no Tauri here.
+(function (global) {
+  'use strict';
+
+  // raw: parsed JSON object (or anything). Returns a complete settings
+  // object: scale clamped 0.6..2, autostart and tray_visible default
+  // true, explicit false respected. A legacy `form` field (compact era)
+  // is ignored — there is only the wide form.
+  function normalizeSettings(raw) {
+    var s = raw && typeof raw === 'object' ? raw : {};
+    var scale = typeof s.scale === 'number' && isFinite(s.scale) ? s.scale : 1;
+    return {
+      scale: Math.min(2, Math.max(0.6, scale)),
+      autostart: s.autostart !== false,
+      tray_visible: s.tray_visible !== false,
+      autostart_error: typeof s.autostart_error === 'string' && s.autostart_error
+        ? s.autostart_error : null,
+      tray_error: typeof s.tray_error === 'string' && s.tray_error
+        ? s.tray_error : null
+    };
+  }
+
+  var api = { normalizeSettings: normalizeSettings };
+  global.MeeqatSettings = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

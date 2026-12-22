@@ -10,7 +10,7 @@ const path = require('node:path');
 const L = require('../src/logic.js');
 
 test('frontend code contains no network calls', () => {
-  for (const f of ['app.js', 'logic.js', 'index.html']) {
+  for (const f of ['app.js', 'logic.js', 'settings.js', 'index.html']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
     assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|https?:\/\//.test(src), f);
   }

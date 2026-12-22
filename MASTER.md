@@ -6,7 +6,13 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 ## Stack & decisions
 
 - **Rust + Tauri 2** core, **vanilla HTML/CSS/JS** frontend (no framework,
-  bundler, CDN, or web fonts; system Arabic font stack).
+  bundler, or CDN). **IBM Plex Sans Arabic embedded** (Ahmed's
+  decision 22 Dec 2026, «ضمّن خط IBM Plex Sans Arabic في البرنامج»):
+  weights 300/400/500/700 subset woff2 in `src/fonts/` (~234 KB
+  total), downloaded from official google/fonts
+  (`ofl/ibmplexsansarabic`), SIL OFL 1.1 license in `src/fonts/OFL.txt`,
+  @font-face local files only, CSP `font-src 'self'`, no runtime
+  network fetch. System Arabic fallback only if local files fail.
 - **withGlobalTauri**: lightest option, zero frontend dependencies. Only
   devDependency is `@tauri-apps/cli`.
 - **Countdown logic in ONE place: `src/logic.js`** (pure, DOM-free, Node
@@ -37,39 +43,108 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
   today/tomorrow (drift ~1 min/day; replaced by first live sync).
 - **Window/geometry**: frameless, transparent, `skipTaskbar`,
   `alwaysOnBottom` (config + runtime re-assert on show/focus loss),
-  drag anywhere. One scale-driven geometry model: corner grip and
-  Ctrl+wheel change scale, window size always follows form base × scale,
-  form toggle preserves scale, startup reconciles size. Position/size via
+  drag anywhere. One wide form only (compact form removed entirely
+  22 Dec 2026, «الشكل الصغير مش عايزه امسحه من البرنامج خالص»;
+  legacy `form:"compact"` in settings.json is ignored on load and
+  dropped on save; startup size reconcile fixes a compact-era saved
+  window). Scale-driven geometry: corner grip and Ctrl+wheel change
+  scale, window size always follows 880×494 base × scale, startup
+  reconciles size. Design = exact prototype spec extracted from the
+  prototype artifact 22 Dec 2026 (base 560×314; app base 880×494 =
+  ×1.5714, one spec px = 1.5714 CSS px at scale 1, `--u` in
+  styles.css): gradient 168deg #1c2839→#17212f→#151e2b, radius 30,
+  pill #33465e radius 999 h78, pill name 27px/700, «تبقى على الأذان»
+  19px #c3ccd7, countdown 50px/300 with seconds 30px opacity .72,
+  rows names 24px/500 times 24px/400 (spec px), sunrise #8b95a3,
+  next #f26d5b, hairline rgba(255,255,255,.16), pin bottom-right,
+  grip bottom-left. External visual analysis Ahmed sent agrees;
+  exact spec wins where they differ. Startup clamps a restored
+  position into the current monitor so the grown window never starts
+  off-screen). Position/size via
   `tauri-plugin-window-state` (explicit `save_window_state` on tray quit);
-  form/scale in `settings.json`; location in `cache.json`. Single
-  instance; tray show/hide + quit; close hides to tray. Autostart: not
-  yet implemented.
+  scale in `settings.json`; location in `cache.json`. Single
+  instance; tray show/hide + quit; close hides to tray.
+- **Autostart + tray visibility (Batch 1.1, Ahmed 22 Dec 2026)**:
+  autostart ON by default from first run via official
+  `tauri-plugin-autostart` (pinned `"2"` like the other plugins),
+  used Rust-side only — the frontend calls our own commands
+  (`get_shell_state`/`set_autostart`/`set_tray_visible`/`hide_widget`/
+  `quit_widget`), so NO autostart capability permissions are granted
+  (capabilities unchanged, still minimal). Entry name `Meeqat`
+  (Windows Settings → Apps → Startup / Task Manager → Startup apps;
+  macOS LaunchAgent plist, the plugin builder default). Registration
+  is attempted at startup only until it has succeeded once
+  (`autostart_registered` in settings.json: first run / migration /
+  retry after a recorded failure) — after that an OS-level opt-out
+  (Windows Startup toggle, macOS Login Items) is never overridden,
+  and an explicit in-app opt-out is enforced if a registration
+  reappears. Every toggle verifies against the plugin's `is_enabled`
+  query (autostart) or the `set_visible` result (tray; Tauri has no
+  tray-visibility getter, so the last successful apply is recorded);
+  failures persist as `autostart_error`/`tray_error` in settings.json
+  and surface in the location panel + context-menu error line —
+  never on the widget face. Settings writes go through
+  `Store::update_settings` (locked load-modify-write) so form/scale
+  saves cannot clobber autostart/tray fields; old settings.json
+  without the new fields migrates to autostart=true, tray=true, and
+  parsing is per-field tolerant on both sides (Rust `parse_settings`
+  extracts each field from `serde_json::Value`; mirrored
+  `src/settings.js`; same test cases both sides incl. mixed-valid:
+  explicit `autostart:false` survives a corrupt sibling field and is
+  never silently re-enabled). Stale `autostart_error` clears once
+  `is_enabled()` matches the preference again. Tray icon can be hidden entirely; regain
+  control via (a) right-click context menu on the widget — frontend
+  HTML menu, chosen over a native Tauri menu because form/location
+  state lives in the frontend, Arabic RTL labels/checkmarks render
+  identically on both OSes, and it is exercisable in the browser
+  harness (native menu would need Rust→frontend events for
+  form/location and could not be verified without the binary) — or
+  (b) launching the app again: single-instance second launch now
+  SHOWS the widget (previously toggled/hid it) and does not touch
+  the saved tray preference. Tray menu carries the same autostart/
+  tray checkmarked toggles, kept in sync from real state.
+  Window-state persistence excludes `StateFlags::VISIBLE` (plugin
+  builder + quit save) so hide → quit → relaunch/autostart can never
+  restore an invisible window (tray-hidden lockout); macOS
+  relaunch/Dock click is handled via `RunEvent::Reopen` (cfg-gated,
+  variant is macOS-only) → show; `show_window` unminimizes + focuses
+  so a show is never invisibly behind a maximized app (focus loss
+  re-asserts always-on-bottom).
 - **CSP**: `connect-src ipc: http://ipc.localhost` (Tauri IPC only — the
   frontend has no network of its own), `script-src/style-src 'self'`.
   No `innerHTML` with API/user strings (textContent only; the single
   innerHTML use is constant hand-written SVG icons). Dev URL params are
   gated to the plain-browser path and unreachable in the shipped app.
-- **Icons**: generated set in `src-tauri/icons/` (navy rounded square,
-  coral crescent, white cloud); CI regenerates platform sets via
-  `tauri icon`.
+- **Icons**: final program icon supplied by Ahmed 22 Dec 2026
+  (Kaaba, black/grey); he chose option B — his icon unchanged on an
+  off-white rounded tile. Full set in `src-tauri/icons/` (icon.png
+  512, 128x128@2x, 128x128, 32x32, icon.ico 16–256), sources in
+  `assets/icon-source.png` + `assets/icon-master.png`; CI
+  regenerates platform sets via `tauri icon`. **Cards decided
+  22 Dec 2026**: official repo card = light design on plain white
+  (`assets/social-card.png`, uploaded as Social Preview), navy
+  widget card (`assets/social-card-widget.png`) for Ahmed's social
+  media only.
 
 ## Batch 1 acceptance status
 
-1. **Both forms render matching the reference** ✅ screenshots in
+1. **Wide form renders matching the reference** ✅ screenshots in
    `verification/` (headless Chromium, dev fallback data, fixed 18:18,
    next=Isha, countdown `00:05:00`). RTL connected, HH:MM:SS, coral only
-   on next prayer, sunrise grey, pill header, hairline columns,
-   crescent+cloud compact icon.
+   on next prayer, sunrise grey, pill header, hairline columns.
+   (Compact form removed 22 Dec 2026 — see Window/geometry.)
 2. **Location panel = current + search only; no presets; no status
    sentence** ✅ `verification/panel.png`.
 3. **Offline** ✅ simulated in `tests/offline.test.js` +
    `verification/panel-offline.png`. Real cache-file offline run needs
    the built app.
-4. **Drag/resize/form-switch + persistence** ⚠️ code present and
+4. **Drag/resize + persistence** ⚠️ code present and
    reviewed; cannot be exercised without the Tauri binary.
 5. **Rust** ⚠️ commands (`load_state`, `sync_location`, `save_settings`),
-   atomic cache, validation, unit tests written. Not compiled in the
-   authoring environment (no cargo); clippy/fmt/test first run in CI.
+   atomic cache, validation, unit tests written. cargo exists in the
+   authoring VM (`~/.cargo/bin`, not on PATH) but Linux GTK/WebKit
+   system deps are missing, so check/test/clippy run in CI; fmt is
+   verified clean locally.
 6. **CI** ✅ `.github/workflows/build.yml`, YAML-validated,
    `contents: read`, actions SHA-pinned (verified via `git ls-remote`
    against official repos, 22 Dec 2026). Linux check (Node tests, fmt,
@@ -83,28 +158,72 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
    hygiene). Frontend tests: 15/15 Node tests pass after fixes.
 8. This file ✅.
 
+## Batch 1.1 acceptance status (22 Dec 2026, same first test build)
+
+1. **Autostart default ON + toggle** ⚠️ implemented (plugin, first-run
+   registration, opt-out respected, failure recorded/surfaced);
+   real Windows/macOS registration unverified until CI + Ahmed's PC.
+   Verify: Settings → Apps → Startup / Task Manager → Startup apps
+   shows **Meeqat** enabled.
+2. **No taskbar, tray-only, tray hideable** ⚠️ `skipTaskbar` confirmed
+   still in `tauri.conf.json`; tray hide/show + persistence
+   implemented; native behavior unverified without the binary.
+3. **Right-click widget menu** ✅ exercised in headless Chromium
+   (screenshot `verification/context-menu.png` + CDP probe: opens on
+   right-click, exact Arabic labels, checkmarks flip on toggle,
+   menu stays open for toggles, location action works, panel
+   status line reflects state, no status text on widget face).
+   Tauri-command path behind the same UI is code-reviewed only.
+4. **Second launch shows widget** ⚠️ code changed toggle→show;
+   needs the real binary.
+5. **Settings migration** ✅ Rust unit tests written (old file →
+   true/true, explicit false respected, corrupt → defaults,
+   update preserves untouched fields) + Node mirror tests;
+   `npm run check` 21/21. Rust tests run in CI
+   (VM lacks Linux GTK/WebKit deps for local cargo test).
+6. **Screenshots re-rendered** ✅ wide/panel/panel-offline/context-menu
+   at 880×494 against Ahmed's prototype screenshot; exact-spec CSS
+   (see Window/geometry); no status sentence on the face, no preset
+   locations, HH:MM:SS with smaller seconds. `verification/compact.png`
+   deleted.
+7. **Icon** ✅ Ahmed-supplied, off-white-tile variant approved
+   22 Dec 2026 (see Stack). **Cards** ✅ official white + social widget card (see Stack).
+
 ## Honest limits / not verified
 
-- Rust not yet compiled; first CI run may surface compile/clippy/
-  capability fixes. No `Cargo.lock`/`package-lock.json` yet — commit
-  both after first CI resolves them.
+- Rust compile/clippy/test verified in CI only (VM lacks Linux
+  GTK/WebKit system deps; local cargo check/test/clippy block on
+  `gdk-3.0` not found). `Cargo.lock` now generated locally.
 - **Always-on-bottom unverified** on real Windows/macOS: clicking or
   dragging may raise the window until focus loss re-asserts it. It is
   not a true desktop-icon-layer (WorkerW) embed.
 - Geolocation in WebView2/WKWebView may prompt or fail; the panel falls
   back to search. macOS Dock icon may show (no Accessory policy yet).
-- No autostart toggle, no code signing (SmartScreen/Gatekeeper warnings
-  expected), macOS builds are Apple Silicon only.
+- No code signing (SmartScreen/Gatekeeper warnings expected), macOS
+  builds are Apple Silicon only. Autostart registration appearing in
+  Windows Startup/Task Manager, tray hide/show, tray-menu checkmarks,
+  and second-launch-shows-widget are implemented but unverified until
+  the real binary runs on Ahmed's PC. If the portable exe is moved
+  after registration, the autostart entry still points at the old
+  path until autostart is toggled off/on in Meeqat. Windows Dynamic
+  registration mode: one elevated run may create an HKLM entry a
+  non-elevated disable cannot remove (verify-after-toggle surfaces
+  the failure in the panel). No uninstall cleanup of the Run
+  entry/LaunchAgent — turn autostart off before uninstalling.
 
 ## What remains
 
-1. First push to `el3ssal/meeqat` + branch protection + daily monitor.
-   Workflow files must be added via the maintainer's signed-in browser
-   (the automation GitHub App lacks Workflows permission).
-2. First CI run: fix compile/clippy/capability issues; obtain Windows
-   installer + portable exe and macOS DMG artifacts; commit lockfiles.
-3. Real-device test: always-on-bottom feel, drag/resize, tray,
-   geolocation, Arabic font look, offline after first sync, restart
-   persistence, cross-timezone search.
-4. Then: autostart toggle, final icon if wanted, release + launch
-   checklist.
+1. Push Batch 1.1 to PR #1 branch `batch-1` (split workflow files via
+   Ahmed's signed-in Chrome if changed — GitHub App lacks Workflows
+   permission), monitor CI: first runs failed only on `cargo fmt`
+   (fixed) then clippy `items-after-test-module` (test modules now at
+   file ends in cache.rs/aladhan.rs; lib.rs has none). Obtain Windows
+   installer + portable exe and macOS DMG artifacts.
+2. Real-device test (his PC is the verdict; do not merge before):
+   always-on-bottom feel, drag/resize, tray show/hide + menu
+   checkmarks, autostart entry in Windows Startup/Task Manager +
+   reboot test, right-click menu, second-launch regain-control with
+   tray hidden, geolocation, Arabic font look, offline after first
+   sync, restart persistence, cross-timezone search.
+3. After his approval + merge: required CI check on ruleset,
+   visitor-view repo check, release/launch only on his approval.

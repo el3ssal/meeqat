@@ -74,9 +74,6 @@ pub struct Cache {
     pub days: BTreeMap<String, DayTimes>,
 }
 
-fn default_form() -> String {
-    "wide".into()
-}
 fn default_scale() -> f64 {
     1.0
 }
@@ -87,11 +84,11 @@ fn default_true() -> bool {
 /// Persisted user settings (`settings.json`). Every field has a serde
 /// default so an older file missing newer fields loads cleanly
 /// (migration-safe): autostart and tray icon default ON, and an explicit
-/// `false` written by the user is always respected.
+/// `false` written by the user is always respected. A legacy `form`
+/// field (compact era, removed 22 Dec 2026) is ignored on load and
+/// dropped on the next save — there is only the wide form.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Settings {
-    #[serde(default = "default_form")]
-    pub form: String,
     #[serde(default = "default_scale")]
     pub scale: f64,
     /// User preference: launch Meeqat when the computer starts.
@@ -118,7 +115,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            form: default_form(),
             scale: default_scale(),
             autostart: true,
             autostart_registered: false,
@@ -131,9 +127,6 @@ impl Default for Settings {
 
 impl Settings {
     fn clean(mut self) -> Self {
-        if self.form != "compact" {
-            self.form = "wide".into();
-        }
         self.scale = if self.scale.is_finite() {
             self.scale.clamp(0.6, 2.0)
         } else {
@@ -168,7 +161,6 @@ pub fn parse_settings(raw: &str) -> Settings {
             .filter(|s| !s.is_empty())
     };
     Settings {
-        form: string("form").unwrap_or_else(default_form),
         scale: get("scale")
             .and_then(|v| v.as_f64())
             .filter(|s| s.is_finite())
@@ -267,7 +259,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub struct Store {
     dir: PathBuf,
-    /// Serializes settings read-modify-write so a form/scale save can
+    /// Serializes settings read-modify-write so a scale save can
     /// never clobber autostart/tray fields written by a toggle (or the
     /// reverse).
     settings_lock: std::sync::Mutex<()>,
@@ -310,7 +302,7 @@ impl Store {
 
     /// The ONLY way settings are written: load current, mutate the fields
     /// the caller owns, clean, write atomically. Untouched fields (e.g.
-    /// autostart/tray during a form/scale save) are preserved.
+    /// autostart/tray during a scale save) are preserved.
     pub fn update_settings<F: FnOnce(&mut Settings)>(&self, mutate: F) -> Result<Settings, String> {
         let _guard = self
             .settings_lock
@@ -439,9 +431,9 @@ mod tests {
 
     #[test]
     fn settings_migration_old_file_defaults_autostart_and_tray_on() {
-        // Batch 1 settings.json: only form + scale.
+        // Batch 1 settings.json: form + scale. Legacy form:"compact"
+        // is ignored (wide only); scale and defaults survive.
         let s = parse_settings(r#"{"form":"compact","scale":1.5}"#);
-        assert_eq!(s.form, "compact");
         assert_eq!(s.scale, 1.5);
         assert!(s.autostart);
         assert!(!s.autostart_registered);
@@ -452,8 +444,7 @@ mod tests {
 
     #[test]
     fn settings_explicit_false_is_respected() {
-        let s =
-            parse_settings(r#"{"form":"wide","scale":1.0,"autostart":false,"tray_visible":false}"#);
+        let s = parse_settings(r#"{"scale":1.0,"autostart":false,"tray_visible":false}"#);
         assert!(!s.autostart);
         assert!(!s.tray_visible);
     }
@@ -463,7 +454,6 @@ mod tests {
         assert_eq!(parse_settings("{not json"), Settings::default());
         assert_eq!(parse_settings("{}"), Settings::default());
         let s = parse_settings(r#"{"form":"bogus","scale":99}"#);
-        assert_eq!(s.form, "wide");
         assert_eq!(s.scale, 2.0);
         assert!(s.autostart && s.tray_visible);
     }
@@ -478,7 +468,6 @@ mod tests {
         assert!(!s.autostart);
         assert!(!s.tray_visible);
         assert_eq!(s.scale, 1.0);
-        assert_eq!(s.form, "compact");
     }
 
     #[test]
@@ -492,13 +481,8 @@ mod tests {
                 s.tray_visible = false;
             })
             .unwrap();
-        // A later form/scale save must not re-enable either.
-        let after = store
-            .update_settings(|s| {
-                s.form = "compact".into();
-                s.scale = 1.25;
-            })
-            .unwrap();
+        // A later scale save must not re-enable either.
+        let after = store.update_settings(|s| s.scale = 1.25).unwrap();
         assert!(!after.autostart);
         assert!(!after.tray_visible);
         assert_eq!(store.load_settings(), after);

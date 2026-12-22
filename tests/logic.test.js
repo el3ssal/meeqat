@@ -72,6 +72,13 @@ test('formatCountdown HH:MM:SS ticking format', () => {
   assert.equal(L.formatCountdown(3661), '01:01:01');
 });
 
+test('splitCountdown: HH:MM main, smaller seconds, same value', () => {
+  assert.deepEqual(L.splitCountdown(10 * 3600 + 18 * 60 + 39),
+    { main: '10:18', seconds: '39' });
+  assert.deepEqual(L.splitCountdown(300), { main: '00:05', seconds: '00' });
+  assert.deepEqual(L.splitCountdown(0), { main: '00:00', seconds: '00' });
+});
+
 test('parseTimeToMinutes rejects junk', () => {
   assert.equal(L.parseTimeToMinutes('24:00'), null);
   assert.equal(L.parseTimeToMinutes('5:60'), null);
