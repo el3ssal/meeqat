@@ -39,22 +39,8 @@
   var el = {};
   ['widget', 'wide', 'wide-next-name', 'wide-countdown',
    'col-right', 'col-left', 'count-main', 'count-sec', 'btn-location',
-   'grip', 'panel', 'btn-panel-close', 'panel-current-label',
-   'btn-current-location', 'input-city', 'input-country', 'btn-search',
-   'panel-message', 'panel-shell-status', 'context-menu',
-   'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
-   'btn-stop-adhan', 'chk-prayer-notification', 'sel-dst-mode',
-   'menu-stop-adhan', 'hijri-date', 'sel-language', 'sel-calc-method',
-   'sel-muezzin', 'sel-theme', 'rng-font-scale', 'sel-hijri-adjust',
-   'offset-rows', 'btn-reset-offsets', 'pill-label',
-   'sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat',
-   'input-shortcut-toggle', 'input-shortcut-stop', 'shortcut-error',
-   'btn-export-settings', 'btn-import-settings', 'about-version',
-   'chk-auto-update', 'btn-check-updates', 'btn-install-update',
-   'update-status', 'btn-open-releases', 'btn-open-repo', 'btn-open-support',
-   'tracking-row', 'chk-tracking', 'tracking-body', 'tracking-checks',
-   'tracking-stats', 'btn-reset-tracking', 'sel-monitor',
-   'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
+   'grip', 'context-menu', 'menu-stop-adhan', 'hijri-date', 'pill-label',
+   'tracking-row', 'menu-error'].forEach(function (id) { el[id] = document.getElementById(id); });
 
 
   function now() {
@@ -226,24 +212,13 @@
     }
   }
 
-  // ---- Shell state: autostart + tray (context menu / panel only) ----
+  // ---- Shell state: autostart + tray (context menu checkmarks) ----
   function renderShell() {
     document.querySelectorAll('[data-check]').forEach(function (span) {
       span.textContent = state.shell[span.dataset.check] ? '✓' : '';
     });
     var err = state.shell.autostart_error || state.shell.tray_error;
     el['menu-error'].textContent = err ? t('problem') + err : '';
-    var line = t('shellLine')
-      .replace('{a}', state.shell.autostart ? t('autostartOn') : t('autostartOff'))
-      .replace('{t}', state.shell.tray_visible ? t('trayShown') : t('trayHidden'));
-    el['panel-shell-status'].textContent = '';
-    el['panel-shell-status'].appendChild(document.createTextNode(line));
-    if (err) {
-      var span = document.createElement('span');
-      span.className = 'shell-error';
-      span.textContent = ' · ' + t('problem') + err;
-      el['panel-shell-status'].appendChild(span);
-    }
   }
   function applyShell(payload) {
     var n = S.normalizeSettings(payload || {});
@@ -266,32 +241,7 @@
       tracking_enabled: n.tracking_enabled, tracking: n.tracking,
       monitor_name: n.monitor_name
     };
-    el['chk-reminder'].checked = n.reminder_enabled;
-    el['sel-asr-school'].value = String(n.asr_school);
-    el['chk-adhan'].checked = n.adhan_enabled;
-    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
-      box.checked = n.adhan_prayers[box.dataset.adhanPrayer] !== false;
-    });
-    el['rng-adhan-volume'].value = String(Math.round(n.adhan_volume * 100));
-    el['chk-prayer-notification'].checked = n.prayer_notification_enabled;
-    el['sel-dst-mode'].value = n.dst_mode;
-    el['sel-language'].value = n.language;
-    el['sel-calc-method'].value = n.calc_method === null ? 'auto' : String(n.calc_method);
-    el['sel-muezzin'].value = n.muezzin;
-    el['sel-theme'].value = n.theme;
-    el['rng-font-scale'].value = String(Math.round(n.font_scale * 100));
-    el['sel-hijri-adjust'].value = String(n.hijri_adjust);
-    el['sel-ramadan-mode'].value = n.ramadan_mode;
-    el['chk-ramadan-reminder'].checked = n.ramadan_reminder;
-    el['sel-high-lat'].value = n.high_lat_rule;
-    el['input-shortcut-toggle'].value = n.shortcut_toggle;
-    el['input-shortcut-stop'].value = n.shortcut_stop;
-    el['shortcut-error'].textContent = n.shortcut_error || '';
-    el['chk-auto-update'].checked = n.update_auto_check;
-    el['about-version'].textContent = state.shell.version || '0.1.0';
-    el['chk-tracking'].checked = n.tracking_enabled;
-    renderTracking(); renderMonitors();
-    renderOffsets();
+    renderTracking();
     applyLanguage();
     if (adhanAudio) adhanAudio.volume = n.adhan_volume;
     render(); // DST mode may have changed the displayed times
@@ -304,28 +254,9 @@
   }
   function renderTracking() {
     var on = state.shell.tracking_enabled;
-    el['tracking-body'].hidden = !on;
     el['tracking-row'].hidden = !on;
     if (!on) return;
     var today = todayTracking();
-    var wrap = el['tracking-checks'];
-    wrap.textContent = '';
-    L.PRAYERS.forEach(function (key) {
-      var label = document.createElement('label');
-      var box = document.createElement('input');
-      box.type = 'checkbox'; box.checked = today[key] === true;
-      box.addEventListener('change', function () { toggleTracking(key, box.checked); });
-      var span = document.createElement('span');
-      span.textContent = prayerName(key);
-      label.appendChild(box); label.appendChild(span);
-      wrap.appendChild(label);
-    });
-    var stats = L.trackingStats(state.shell.tracking, now());
-    el['tracking-stats'].textContent =
-      t('todayCount') + ': ' + stats.today + '/5 · '
-      + t('streak') + ': ' + stats.streak + ' · '
-      + t('last7') + ': ' + stats.last7 + '% · '
-      + t('last30') + ': ' + stats.last30 + '%';
     var row = el['tracking-row'];
     row.textContent = '';
     L.PRAYERS.forEach(function (key) {
@@ -353,97 +284,6 @@
     renderTracking();
     saveTracking(false);
   }
-  function renderMonitors() {
-    var sel = el['sel-monitor'];
-    if (!invoke) {
-      sel.textContent = '';
-      var o = document.createElement('option');
-      o.value = ''; o.textContent = t('monitorAuto');
-      sel.appendChild(o);
-      return;
-    }
-    invoke('list_monitors').then(function (monitors) {
-      sel.textContent = '';
-      var auto = document.createElement('option');
-      auto.value = ''; auto.textContent = t('monitorAuto');
-      sel.appendChild(auto);
-      (monitors || []).forEach(function (m) {
-        var o = document.createElement('option');
-        o.value = m.name;
-        o.textContent = m.name + ' (' + m.width + '×' + m.height + ')'
-          + (m.primary ? ' ★' : '');
-        sel.appendChild(o);
-      });
-      sel.value = state.shell.monitor_name || '';
-    }).catch(function () {});
-  }
-  function buildLanguageOptions() {
-    var sel = el['sel-language'];
-    sel.textContent = '';
-    I.LANGS.forEach(function (x) {
-      var o = document.createElement('option');
-      o.value = x.id; o.textContent = x.label;
-      sel.appendChild(o);
-    });
-    sel.value = lang();
-  }
-  function buildMethodOptions() {
-    var sel = el['sel-calc-method'];
-    sel.textContent = '';
-    var auto = document.createElement('option');
-    auto.value = 'auto'; auto.textContent = t('methodAuto');
-    sel.appendChild(auto);
-    I.METHODS.forEach(function (m) {
-      var o = document.createElement('option');
-      o.value = String(m.id); o.textContent = (m.labels && m.labels[lang()]) || m[lang()] || m.en;
-      sel.appendChild(o);
-    });
-    sel.value = state.shell.calc_method === null
-      ? 'auto' : String(state.shell.calc_method);
-  }
-  function buildMuezzinOptions() {
-    var sel = el['sel-muezzin'];
-    sel.textContent = '';
-    I.MUEZZINS.forEach(function (m) {
-      var o = document.createElement('option');
-      o.value = m.id; o.textContent = (m.labels && m.labels[lang()]) || m[lang()] || m.en;
-      sel.appendChild(o);
-    });
-    sel.value = state.shell.muezzin;
-  }
-  function renderOffsets() {
-    var wrap = el['offset-rows'];
-    wrap.textContent = '';
-    ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'].forEach(function (key) {
-      var row = document.createElement('div');
-      row.className = 'offset-row';
-      var name = document.createElement('span');
-      name.textContent = prayerName(key);
-      var ctl = document.createElement('span');
-      ctl.className = 'offset-ctl';
-      var minus = document.createElement('button');
-      minus.type = 'button'; minus.textContent = '−';
-      minus.setAttribute('aria-label', '-1');
-      var val = document.createElement('span');
-      val.className = 'offset-val'; val.dir = 'ltr';
-      var v = state.shell.offsets[key] || 0;
-      val.textContent = (v > 0 ? '+' : '') + v + ' ' + t('minutes');
-      var plus = document.createElement('button');
-      plus.type = 'button'; plus.textContent = '+';
-      plus.setAttribute('aria-label', '+1');
-      minus.addEventListener('click', function () { changeOffset(key, -1); });
-      plus.addEventListener('click', function () { changeOffset(key, 1); });
-      ctl.appendChild(minus); ctl.appendChild(val); ctl.appendChild(plus);
-      row.appendChild(name); row.appendChild(ctl);
-      wrap.appendChild(row);
-    });
-  }
-  function changeOffset(key, delta) {
-    var next = Object.assign({}, state.shell.offsets);
-    next[key] = Math.min(30, Math.max(-30, (next[key] || 0) + delta));
-    state.shell.offsets = next;
-    renderOffsets(); render(); saveUiSettings();
-  }
   function applyLanguage() {
     var l = lang();
     document.documentElement.lang = l;
@@ -455,33 +295,16 @@
     document.querySelectorAll('[data-i18n]').forEach(function (node) {
       node.textContent = t(node.dataset.i18n);
     });
-    document.querySelectorAll('[data-prayer-name]').forEach(function (node) {
-      node.textContent = prayerName(node.dataset.prayerName);
-    });
     el.widget.setAttribute('aria-label', t('prayerTimes'));
-    el.panel.setAttribute('aria-label', t('chooseLocation'));
     el['context-menu'].setAttribute('aria-label', t('menuLabel'));
-    el['btn-location'].title = t('location');
-    el['btn-location'].setAttribute('aria-label', t('location'));
+    el['btn-location'].title = t('settings');
+    el['btn-location'].setAttribute('aria-label', t('settings'));
     el.grip.title = t('resize');
-    el['btn-panel-close'].setAttribute('aria-label', t('close'));
-    el['input-city'].placeholder = t('city');
-    el['input-country'].placeholder = t('country');
-    buildLanguageOptions(); buildMethodOptions(); buildMuezzinOptions(); renderOffsets(); renderTracking();
+    renderTracking();
     buildRows(); render(); renderShell();
   }
-  function saveUiSettings() {
-    if (!invoke) { persistSettings(); applyLanguage(); return; }
-    invoke('set_ui_settings', {
-      language: state.shell.language, offsets: state.shell.offsets,
-      hijriAdjust: state.shell.hijri_adjust, muezzin: state.shell.muezzin,
-      theme: state.shell.theme, fontScale: state.shell.font_scale
-    }).then(applyShell).catch(function () {
-      refreshShell(); setPanelMessage(t('saveFailed'));
-    });
-  }
 
-  // Re-query real state from Rust every time a menu/panel opens, so
+  // Re-query real state from Rust every time the menu opens, so
   // checkmarks never drift from the OS registration / tray visibility.
   function refreshShell() {
     if (!invoke) { renderShell(); return Promise.resolve(); }
@@ -514,55 +337,10 @@
     menu.style.top = Math.max(8, y) + 'px';
   }
 
-  function setPanelMessage(msg) { el['panel-message'].textContent = msg || ''; }
 
-  function openPanel() {
-    el['panel-current-label'].textContent = state.locationLabel;
-    setPanelMessage(params.get('msg') === 'offline'
-      ? t('needNetFirst') : ''); // dev screenshot state
-    el.panel.hidden = false;
-    refreshShell(); // panel status line shows real autostart/tray state
-  }
-  function closePanel() { el.panel.hidden = true; setPanelMessage(''); }
 
   // Ask Rust to sync a new location. On failure (offline / not found) the
   // previous location's times stay on screen — never replaced with guesses.
-  var syncing = false;
-  function setSyncing(on) {
-    syncing = on;
-    el['btn-search'].disabled = on;
-    el['btn-current-location'].disabled = on;
-  }
-  function syncLocation(location) {
-    if (syncing) return Promise.resolve(false);
-    if (!invoke) { // plain-browser dev path: cannot sync, say so in-panel
-      setPanelMessage(t('needNetFirst'));
-      return Promise.resolve(false);
-    }
-    var n = now();
-    setSyncing(true);
-    return invoke('sync_location', {
-      location: location, year: n.getFullYear(), month: n.getMonth() + 1
-    }).then(function (result) {
-      state.days = result.days;
-      state.locationLabel = result.location_label;
-      if (result.timezone) state.timezone = result.timezone;
-      if (result.latitude !== undefined) state.latitude = result.latitude;
-      if (result.longitude !== undefined) state.longitude = result.longitude;
-      if (result.method !== undefined) state.method = result.method;
-      localCache.key = null;
-      render();
-      closePanel();
-      return true;
-    }).catch(function (err) {
-      if (err === 'superseded') return false; // newer sync owns the UI
-      setPanelMessage(err === 'offline'
-        ? t('needNetFirst')
-        : err === 'not_found' || err === 'invalid_location'
-          ? t('notFound') : t('tempProblem'));
-      return false;
-    }).then(function (ok) { setSyncing(false); return ok; });
-  }
 
   // 15-minute reminder: timing from cached times + location tz
   // (now() is zoned); Rust enforces opt-in + persisted dedupe.
@@ -593,7 +371,6 @@
   var adhanClaimed = {};
   function setAdhanUi(playing) {
     adhanPlaying = playing;
-    el['btn-stop-adhan'].hidden = !playing;
     el['menu-stop-adhan'].hidden = !playing;
   }
   function stopAdhan() {
@@ -635,292 +412,23 @@
       .then(function (claimed) { if (claimed) playAdhan(due.prayer); })
       .catch(function () {});
   }
-  function saveAlertSettings() {
-    var prayers = {};
-    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
-      prayers[box.dataset.adhanPrayer] = box.checked;
-    });
-    var next = {
-      adhan_enabled: el['chk-adhan'].checked,
-      adhan_prayers: prayers,
-      adhan_volume: Number(el['rng-adhan-volume'].value) / 100,
-      prayer_notification_enabled: el['chk-prayer-notification'].checked,
-      dst_mode: el['sel-dst-mode'].value
-    };
-    if (!invoke) { // dev path
-      Object.assign(state.shell, next);
-      if (adhanAudio) adhanAudio.volume = next.adhan_volume;
-      persistSettings();
-      render();
-      return;
-    }
-    invoke('set_alert_settings', {
-      adhanEnabled: next.adhan_enabled,
-      adhanPrayers: next.adhan_prayers,
-      adhanVolume: next.adhan_volume,
-      prayerNotificationEnabled: next.prayer_notification_enabled,
-      dstMode: next.dst_mode
-    }).then(applyShell).catch(function () {
-      refreshShell();
-      setPanelMessage(t('saveFailed'));
-    });
+
+  // Settings live in a separate large non-modal window (Rust
+  // open_settings: centered, ~70% of the monitor, native
+  // min/max/close, single instance — re-click focuses it).
+  function openSettings() {
+    if (invoke) invoke('open_settings').catch(function () {});
   }
 
   function wireEvents() {
-    el['btn-location'].addEventListener('click', openPanel);
-    [el['input-city'], el['input-country']].forEach(function (input) {
-      input.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') el['btn-search'].click();
-      });
-    });
-    el['btn-panel-close'].addEventListener('click', closePanel);
-    el['chk-reminder'].addEventListener('change', function () {
-      var enabled = el['chk-reminder'].checked;
-      if (!invoke) { // dev path
-        state.shell.reminder_enabled = enabled;
-        persistSettings();
-        return;
-      }
-      invoke('set_reminder_enabled', { enabled: enabled })
-        .then(applyShell)
-        .catch(function () {
-          el['chk-reminder'].checked = state.shell.reminder_enabled;
-          setPanelMessage(t('reminderFailed'));
-        });
-    });
-    ['chk-adhan', 'chk-prayer-notification', 'sel-dst-mode'].forEach(function (id) {
-      el[id].addEventListener('change', saveAlertSettings);
-    });
-    document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
-      box.addEventListener('change', saveAlertSettings);
-    });
-    el['rng-adhan-volume'].addEventListener('input', function () {
-      if (adhanAudio) adhanAudio.volume = Number(el['rng-adhan-volume'].value) / 100;
-    });
-    el['rng-adhan-volume'].addEventListener('change', saveAlertSettings);
-    el['btn-stop-adhan'].addEventListener('click', stopAdhan);
-    el['sel-asr-school'].addEventListener('change', function () {
-      var school = Number(el['sel-asr-school'].value) === 1 ? 1 : 0;
-      if (!invoke) { // dev path: no refetch possible
-        state.shell.asr_school = school;
-        persistSettings();
-        return;
-      }
-      var n = now();
-      setSyncing(true);
-      invoke('set_asr_school', {
-        school: school, year: n.getFullYear(), month: n.getMonth() + 1
-      }).then(function (result) {
-        state.days = result.days;
-        state.locationLabel = result.location_label;
-        if (result.timezone) state.timezone = result.timezone;
-        if (result.latitude !== undefined) state.latitude = result.latitude;
-        if (result.longitude !== undefined) state.longitude = result.longitude;
-        if (result.method !== undefined) state.method = result.method;
-        localCache.key = null;
-        state.shell.asr_school = school;
-        render();
-        setPanelMessage('');
-      }).catch(function (err) {
-        el['sel-asr-school'].value = String(state.shell.asr_school);
-        if (err !== 'superseded') {
-          setPanelMessage(t('needNetSchool'));
-        }
-      }).then(function () { setSyncing(false); });
-    });
-    el['sel-language'].addEventListener('change', function () {
-      state.shell.language = el['sel-language'].value;
-      applyLanguage(); saveUiSettings();
-    });
-    el['sel-theme'].addEventListener('change', function () {
-      state.shell.theme = el['sel-theme'].value === 'light' ? 'light' : 'dark';
-      applyLanguage(); saveUiSettings();
-    });
-    el['sel-muezzin'].addEventListener('change', function () {
-      state.shell.muezzin = el['sel-muezzin'].value;
-      saveUiSettings();
-    });
-    el['sel-hijri-adjust'].addEventListener('change', function () {
-      state.shell.hijri_adjust = Number(el['sel-hijri-adjust'].value) || 0;
-      render(); saveUiSettings();
-    });
-    el['rng-font-scale'].addEventListener('input', function () {
-      state.shell.font_scale = Number(el['rng-font-scale'].value) / 100;
-      document.documentElement.style.setProperty(
-        '--font-scale', String(state.shell.font_scale));
-    });
-    el['rng-font-scale'].addEventListener('change', saveUiSettings);
-    el['btn-reset-offsets'].addEventListener('click', function () {
-      state.shell.offsets = { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 };
-      renderOffsets(); render(); saveUiSettings();
-    });
-    el['sel-calc-method'].addEventListener('change', function () {
-      var v = el['sel-calc-method'].value;
-      var method = v === 'auto' ? null : Number(v);
-      if (!invoke) { state.shell.calc_method = method; persistSettings(); return; }
-      var n = now();
-      setSyncing(true);
-      invoke('set_calc_method', {
-        method: method, year: n.getFullYear(), month: n.getMonth() + 1
-      }).then(function (result) {
-        state.days = result.days;
-        state.locationLabel = result.location_label;
-        if (result.timezone) state.timezone = result.timezone;
-        if (result.latitude !== undefined) state.latitude = result.latitude;
-        if (result.longitude !== undefined) state.longitude = result.longitude;
-        if (result.method !== undefined) state.method = result.method;
-        localCache.key = null;
-        state.shell.calc_method = method;
-        render(); setPanelMessage('');
-      }).catch(function (err) {
-        el['sel-calc-method'].value = state.shell.calc_method === null
-          ? 'auto' : String(state.shell.calc_method);
-        if (err !== 'superseded') setPanelMessage(t('needNetMethod'));
-      }).then(function () { setSyncing(false); });
-    });
-
-    // Feature settings: Ramadan, high-latitude, shortcuts, auto-update.
-    function saveFeatureSettings() {
-      state.shell.ramadan_mode = el['sel-ramadan-mode'].value;
-      state.shell.ramadan_reminder = el['chk-ramadan-reminder'].checked;
-      state.shell.high_lat_rule = el['sel-high-lat'].value;
-      state.shell.shortcut_toggle = el['input-shortcut-toggle'].value.trim();
-      state.shell.shortcut_stop = el['input-shortcut-stop'].value.trim();
-      state.shell.update_auto_check = el['chk-auto-update'].checked;
-      localCache.key = null;
-      render();
-      if (!invoke) { persistSettings(); return; }
-      invoke('set_feature_settings', {
-        ramadanMode: state.shell.ramadan_mode,
-        ramadanReminder: state.shell.ramadan_reminder,
-        highLatRule: state.shell.high_lat_rule,
-        shortcutToggle: state.shell.shortcut_toggle,
-        shortcutStop: state.shell.shortcut_stop,
-        updateAutoCheck: state.shell.update_auto_check
-      }).then(applyShell).catch(function () {
-        refreshShell(); setPanelMessage(t('saveFailed'));
-      });
-    }
-    ['sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat', 'chk-auto-update']
-      .forEach(function (id) {
-        el[id].addEventListener('change', saveFeatureSettings);
-      });
-    ['input-shortcut-toggle', 'input-shortcut-stop'].forEach(function (id) {
-      el[id].addEventListener('change', saveFeatureSettings);
-    });
-    // Backup export/import (Rust dialog; dev path: download/file input).
-    el['btn-export-settings'].addEventListener('click', function () {
-      if (invoke) {
-        invoke('export_settings').then(function (done) {
-          if (done) setPanelMessage(t('backupDone'));
-        }).catch(function () { setPanelMessage(t('backupFailed')); });
-        return;
-      }
-      var blob = new Blob([S.makeBackup(state.shell)], { type: 'application/json' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'meeqat-settings.json';
-      a.click();
-      URL.revokeObjectURL(a.href);
-    });
-    el['btn-import-settings'].addEventListener('click', function () {
-      if (invoke) {
-        invoke('import_settings').then(function (shell) {
-          if (shell) { applyShell(shell); setPanelMessage(t('backupDone')); }
-        }).catch(function () { setPanelMessage(t('backupFailed')); });
-        return;
-      }
-      var input = document.createElement('input');
-      input.type = 'file'; input.accept = 'application/json';
-      input.addEventListener('change', function () {
-        var f = input.files && input.files[0];
-        if (!f) return;
-        f.text().then(function (raw) {
-          var imported = S.parseBackup(raw);
-          if (!imported) { setPanelMessage(t('backupFailed')); return; }
-          applyShell(imported); persistSettings();
-          setPanelMessage(t('backupDone'));
-        });
-      });
-      input.click();
-    });
-    // About: updates (notify-only; install on click) + external links.
-    function checkUpdates(manual) {
-      if (!invoke) { el['update-status'].textContent = t('updateFailed'); return; }
-      invoke('check_update').then(function (info) {
-        if (info) {
-          el['update-status'].textContent =
-            t('updateAvailable') + ' (' + info.version + ')';
-          el['btn-install-update'].hidden = false;
-        } else if (manual) {
-          el['update-status'].textContent = t('upToDate');
-        }
-      }).catch(function () {
-        if (manual) el['update-status'].textContent = t('updateFailed');
-      });
-    }
-    el['btn-check-updates'].addEventListener('click', function () { checkUpdates(true); });
-    el['btn-install-update'].addEventListener('click', function () {
-      invoke('install_update').catch(function () {
-        el['update-status'].textContent = t('updateFailed');
-      });
-    });
-    [['btn-open-releases', 'https://github.com/el3ssal/meeqat/releases'],
-     ['btn-open-repo', 'https://github.com/el3ssal/meeqat'],
-     ['btn-open-support', 'https://ko-fi.com/el3ssal']].forEach(function (pair) {
-      el[pair[0]].addEventListener('click', function () {
-        if (invoke) invoke('open_external', { url: pair[1] }).catch(function () {});
-        else el['update-status'].textContent = pair[1]; // dev path only
-      });
-    });
-    if (invoke && state.shell.update_auto_check) {
-      setTimeout(function () { checkUpdates(false); }, 5000);
-    }
-    el['chk-tracking'].addEventListener('change', function () {
-      state.shell.tracking_enabled = el['chk-tracking'].checked;
-      renderTracking(); saveTracking(false);
-    });
-    el['btn-reset-tracking'].addEventListener('click', function () {
-      state.shell.tracking = {};
-      renderTracking(); saveTracking(true);
-    });
-    el['sel-monitor'].addEventListener('change', function () {
-      var name = el['sel-monitor'].value || null;
-      state.shell.monitor_name = name;
-      if (invoke) {
-        invoke('set_monitor', { name: name }).then(applyShell)
-          .catch(function () { refreshShell(); });
-      } else persistSettings();
-    });
-    el['btn-search'].addEventListener('click', function () {
-      var city = el['input-city'].value.trim();
-      var country = el['input-country'].value.trim();
-      if (!city || !country) { setPanelMessage(t('enterCityCountry')); return; }
-      syncLocation({ kind: 'city', city: city, country: country });
-    });
-    el['btn-current-location'].addEventListener('click', function () {
-      if (!navigator.geolocation) {
-        setPanelMessage(t('geoUnavailable'));
-        return;
-      }
-      setSyncing(true);
-      navigator.geolocation.getCurrentPosition(function (pos) {
-        setSyncing(false);
-        syncLocation({
-          kind: 'coords',
-          latitude: pos.coords.latitude, longitude: pos.coords.longitude
-        });
-      }, function () {
-        setSyncing(false);
-        setPanelMessage(t('geoFailed'));
-      }, { timeout: 10000, maximumAge: 600000 });
-    });
+    // Pin opens the separate settings window (location search lives
+    // in its Location section).
+    el['btn-location'].addEventListener('click', openSettings);
 
     // Right-click menu on the widget itself — the control path when
     // the tray icon is hidden. Native menu stays available inside the
-    // panel text inputs (paste etc.).
+    // (settings live in their own window now).
     el.widget.addEventListener('contextmenu', function (e) {
-      if (e.target.closest('input')) return;
       e.preventDefault();
       openContextMenu(e.clientX, e.clientY);
     });
@@ -936,7 +444,7 @@
       if (action === 'toggle-widget') {
         if (invoke) invoke('hide_widget').catch(function () {});
       } else if (action === 'location') {
-        openPanel();
+        openSettings();
       } else if (action === 'stop-adhan') {
         stopAdhan();
       } else if (action === 'quit') {
@@ -953,10 +461,10 @@
     });
     window.addEventListener('blur', closeContextMenu);
 
-    // Drag anywhere on the widget face (not on controls / panel inputs).
+    // Drag anywhere on the widget face (not on controls).
     el.widget.addEventListener('mousedown', function (e) {
       if (e.button !== 0) return;
-      if (e.target.closest('button, input, .panel, .grip, .context-menu')) return;
+      if (e.target.closest('button, input, .grip, .context-menu')) return;
       if (adhanPlaying) { stopAdhan(); return; } // click stops the adhan
       if (tauri && tauri.window) {
         tauri.window.getCurrentWindow().startDragging().catch(function () {});
@@ -991,7 +499,7 @@
   }
 
   function refreshState() {
-    if (!invoke || syncing) return;
+    if (!invoke) return;
     var n = now();
     invoke('load_state', {
       year: n.getFullYear(), month: n.getMonth() + 1, today: L.dateKey(n)
@@ -1065,19 +573,6 @@
         state.shell.tracking = saved.tracking;
         state.shell.monitor_name = saved.monitor_name;
         state.shell.font_scale = saved.font_scale;
-        el['chk-reminder'].checked = saved.reminder_enabled;
-        el['sel-asr-school'].value = String(saved.asr_school);
-        el['chk-adhan'].checked = saved.adhan_enabled;
-        document.querySelectorAll('[data-adhan-prayer]').forEach(function (box) {
-          box.checked = saved.adhan_prayers[box.dataset.adhanPrayer] !== false;
-        });
-        el['rng-adhan-volume'].value = String(Math.round(saved.adhan_volume * 100));
-        el['chk-prayer-notification'].checked = saved.prayer_notification_enabled;
-        el['sel-dst-mode'].value = saved.dst_mode;
-        el['sel-language'].value = state.shell.language;
-        el['sel-theme'].value = state.shell.theme;
-        el['sel-hijri-adjust'].value = String(saved.hijri_adjust);
-        el['rng-font-scale'].value = String(Math.round(saved.font_scale * 100));
       } catch (e) { /* ignore */ }
       state.days = L.fallbackDays(now());
       ready = Promise.resolve();
@@ -1086,6 +581,12 @@
       // Notification action/button, tray menu: stop playback.
       tauri.event.listen('stop-adhan', function () { stopAdhan(); })
         .catch(function () {});
+      // Settings window saved something: re-read shell + times so
+      // changes apply live while it stays open (non-modal).
+      tauri.event.listen('settings-changed', function () {
+        refreshShell();
+        refreshState();
+      }).catch(function () {});
       tauri.event.listen('times-updated', function (e) {
         if (e.payload && e.payload.days) {
           state.days = e.payload.days;
@@ -1101,18 +602,14 @@
       resizeWindow(); // reconcile window size with base x scale
       render();
       refreshShell();
-      if (params.get('panel') === '1') openPanel();
-      if (params.get('trackingpanel') === '1') {
-        openPanel();
-        el.panel.scrollTop = el.panel.scrollHeight * 0.72;
-      }
-      if (params.get('about') === '1') {
-        openPanel();
-        el.panel.scrollTop = el.panel.scrollHeight;
-      }
       if (params.get('menu') === '1') { // dev screenshot state
         var r = el.widget.getBoundingClientRect();
         openContextMenu(r.left + r.width / 2, r.top + 24);
+      }
+      if (invoke && state.shell.update_auto_check) {
+        setTimeout(function () {
+          invoke('check_update').catch(function () {});
+        }, 5000);
       }
       setInterval(render, 1000); // countdown ticks every second, always
       setInterval(checkReminder, 1000);

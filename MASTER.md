@@ -352,3 +352,33 @@ CI-gated (no GTK/WebKit dev libs in VM).
   panel-about/wide-ramadan/panel-ur/wide-tracking/panel-tracking.
   Rust compile/clippy, shortcuts, updater, dialog, monitor move:
   CI + Ahmed PC gated (no GTK in VM).
+
+## Settings window redesign (22 Dec 2026, Ahmed's reference image)
+
+- In-widget location panel REMOVED. Pin / right-click «الإعدادات» / tray
+  «الإعدادات» open a SEPARATE settings window (`src/settings.html` +
+  `settings.css` + `settings-app.js`): centered, ~70% x 72% of the
+  widget's monitor (clamped 760..92% / 560..92%), NOT maximized,
+  native decorations (min/max/close), resizable, taskbar-visible,
+  non-modal, single instance (re-click unminimizes + focuses),
+  excluded from window-state persistence (always opens fresh centered).
+- Sidebar sections (icons + labels, i18n all 6, RTL/LTR): الموقع
+  والمواقيت / الأذان والإشعارات / المظهر واللغة / رمضان والتتبع /
+  الاختصارات والنسخ الاحتياطي / حول والتحديث. Content cards, moderate
+  18px radius. ALL former panel settings migrated; quick location
+  search + current-location in Location section; autostart/tray
+  toggles added under Appearance > Window & system; shell status line
+  at sidebar bottom.
+- Live apply: settings saves call Rust `notify_settings_changed` ->
+  widget `settings-changed` listener re-reads shell + times.
+  `stop_adhan` command broadcasts stop to widget playback.
+- Window-event guard: close-to-tray + always-on-bottom re-assert now
+  apply to `main` only; settings window closes for real.
+- OS limits: rounded corners from native frame (Win11/macOS yes;
+  Win10/Linux may be square); no custom titlebar. Geolocation in the
+  settings webview same limits as before.
+- Verified: npm check 56/56 (settings-app.js syntax-checked too),
+  cargo fmt clean, screenshots verification/settings-{location,adhan,
+  appearance,ramadan,shortcuts,about}.png (AR dark) +
+  settings-en-light.png, wide.png re-rendered unchanged.
+  Rust compile/clippy + real window behavior: CI + Ahmed PC gated.

@@ -1,6 +1,6 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "description": "Minimal permissions for the widget window: only what the frontend calls (drag, set-size, event listen). core:default deliberately omitted - it would also grant tray/menu/devtools/app/path/webview defaults the frontend never uses (audit M2). Custom commands need no capability.",
+  "description": "Minimal permissions for the widget + settings windows: only what the frontends call (drag, set-size, event listen). core:default deliberately omitted - it would also grant tray/menu/devtools/app/path/webview defaults the frontends never use (audit M2). Custom commands need no capability. Settings window min/max/close are native decorations, no JS window-control permissions needed.",
   "identifier": "default",
   "permissions": [
     "core:window:allow-start-dragging",
@@ -8,6 +8,7 @@
     "core:event:allow-listen"
   ],
   "windows": [
-    "main"
+    "main",
+    "settings"
   ]
 }

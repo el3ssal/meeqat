@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeqat — الإعدادات</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <!-- Separate large settings window (Ahmed, 22 Dec 2026): sidebar
+       sections like the reference, content cards, non-modal — the
+       widget keeps running behind it and changes apply live. -->
+  <div class="settings-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-name">ميقات</span>
+        <span class="brand-sub" data-i18n="settings">الإعدادات</span>
+      </div>
+      <nav id="section-nav" aria-label="Settings sections">
+        <button type="button" data-section="location" class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+          <span data-i18n="secLocation">الموقع والمواقيت</span>
+        </button>
+        <button type="button" data-section="adhan">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
+          <span data-i18n="secAdhan">الأذان والإشعارات</span>
+        </button>
+        <button type="button" data-section="appearance">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-5.4-5.4c0-1.81 1.07-3.39 2.62-4.12C13.9 3.15 12.97 3 12 3z"/></svg>
+          <span data-i18n="secAppearance">المظهر واللغة</span>
+        </button>
+        <button type="button" data-section="ramadan">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+          <span data-i18n="secRamadan">رمضان والتتبع</span>
+        </button>
+        <button type="button" data-section="shortcuts">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-9 12H7v-2h4v2zm6 0h-4v-2h4v2zm0-4h-2V9h2v4zm-4 0h-2V9h2v4zm-4 0H7V9h2v4z"/></svg>
+          <span data-i18n="secShortcuts">الاختصارات والنسخ الاحتياطي</span>
+        </button>
+        <button type="button" data-section="about">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>
+          <span data-i18n="secAbout">حول والتحديث</span>
+        </button>
+      </nav>
+      <p id="panel-shell-status" class="shell-status"></p>
+    </aside>
+
+    <main class="content">
+      <!-- الموقع والمواقيت -->
+      <section class="page active" data-page="location">
+        <h1 data-i18n="secLocation">الموقع والمواقيت</h1>
+        <div class="card">
+          <div class="card-title" data-i18n="currentLocationLabel">الموقع الحالي</div>
+          <div id="panel-current-label" class="current-label"></div>
+          <button id="btn-current-location" type="button" class="action" data-i18n="currentLocation">◎ موقعي الحالي</button>
+          <div class="search-row">
+            <input id="input-city" type="text" placeholder="المدينة" autocomplete="off">
+            <input id="input-country" type="text" placeholder="الدولة" autocomplete="off">
+            <button id="btn-search" type="button" class="action" data-i18n="search">بحث</button>
+          </div>
+          <p id="panel-message" class="message" role="status"></p>
+        </div>
+        <div class="card">
+          <label class="row"><span data-i18n="calcMethod">طريقة الحساب</span>
+            <select id="sel-calc-method"></select></label>
+          <label class="row"><span data-i18n="asrCalc">حساب العصر</span>
+            <select id="sel-asr-school">
+              <option value="0" data-i18n="asrStandard">القياسي (مصر)</option>
+              <option value="1" data-i18n="asrHanafi">الحنفي</option>
+            </select></label>
+          <label class="row"><span data-i18n="dst">التوقيت الصيفي</span>
+            <select id="sel-dst-mode">
+              <option value="auto" data-i18n="dstAuto">تلقائي</option>
+              <option value="on" data-i18n="dstOn">مفعّل</option>
+              <option value="off" data-i18n="dstOff">معطّل</option>
+            </select></label>
+          <label class="row"><span data-i18n="highLat">قاعدة خطوط العرض العالية</span>
+            <select id="sel-high-lat">
+              <option value="angle" data-i18n="highLatAngle">حسب الزاوية</option>
+              <option value="seventh" data-i18n="highLatSeventh">سبع الليل</option>
+              <option value="middle" data-i18n="highLatMiddle">منتصف الليل</option>
+            </select></label>
+          <label class="row"><span data-i18n="hijriAdjust">تعديل التاريخ الهجري</span>
+            <select id="sel-hijri-adjust">
+              <option value="-1" data-i18n="hijriMinus">يوم أقل</option>
+              <option value="0" data-i18n="hijriZero">بدون تعديل</option>
+              <option value="1" data-i18n="hijriPlus">يوم أكثر</option>
+            </select></label>
+        </div>
+        <div class="card">
+          <div class="card-title" data-i18n="offsets">تعديل يدوي بالدقائق</div>
+          <div id="offset-rows"></div>
+          <button id="btn-reset-offsets" type="button" class="action ghost" data-i18n="resetOffsets">تصفير التعديلات</button>
+        </div>
+      </section>
+
+      <!-- الأذان والإشعارات -->
+      <section class="page" data-page="adhan">
+        <h1 data-i18n="secAdhan">الأذان والإشعارات</h1>
+        <div class="card">
+          <label class="row"><span data-i18n="adhanAtTime">الأذان عند دخول الوقت</span>
+            <input id="chk-adhan" type="checkbox"></label>
+          <div class="row wrap" role="group" aria-label="أذان كل صلاة">
+            <label><input type="checkbox" data-adhan-prayer="fajr"> <span data-i18n="fajrAdhan">الفجر (أذان الفجر)</span></label>
+            <label><input type="checkbox" data-adhan-prayer="dhuhr"> <span data-prayer-name="dhuhr">الظهر</span></label>
+            <label><input type="checkbox" data-adhan-prayer="asr"> <span data-prayer-name="asr">العصر</span></label>
+            <label><input type="checkbox" data-adhan-prayer="maghrib"> <span data-prayer-name="maghrib">المغرب</span></label>
+            <label><input type="checkbox" data-adhan-prayer="isha"> <span data-prayer-name="isha">العشاء</span></label>
+          </div>
+          <label class="row"><span data-i18n="muezzin">المؤذن</span>
+            <select id="sel-muezzin"></select></label>
+          <label class="row"><span data-i18n="adhanVolume">مستوى صوت الأذان</span>
+            <input id="rng-adhan-volume" type="range" min="0" max="100" step="5"></label>
+          <button id="btn-stop-adhan" type="button" class="action ghost" data-i18n="stopAdhan">إيقاف الأذان</button>
+        </div>
+        <div class="card">
+          <label class="row"><span data-i18n="prayerNotification">إشعار عند دخول وقت الصلاة</span>
+            <input id="chk-prayer-notification" type="checkbox"></label>
+          <label class="row"><span data-i18n="reminder">تنبيه قبل الصلاة بربع ساعة</span>
+            <input id="chk-reminder" type="checkbox"></label>
+        </div>
+      </section>
+
+      <!-- المظهر واللغة -->
+      <section class="page" data-page="appearance">
+        <h1 data-i18n="secAppearance">المظهر واللغة</h1>
+        <div class="card">
+          <label class="row"><span data-i18n="language">لغة الواجهة</span>
+            <select id="sel-language"></select></label>
+          <label class="row"><span data-i18n="theme">المظهر</span>
+            <select id="sel-theme">
+              <option value="dark" data-i18n="themeDark">داكن</option>
+              <option value="light" data-i18n="themeLight">فاتح</option>
+            </select></label>
+          <label class="row"><span data-i18n="fontSize">حجم الخط</span>
+            <input id="rng-font-scale" type="range" min="85" max="130" step="5"></label>
+        </div>
+        <div class="card">
+          <div class="card-title" data-i18n="windowSettings">النافذة والنظام</div>
+          <label class="row"><span data-i18n="monitor">الشاشة</span>
+            <select id="sel-monitor"></select></label>
+          <label class="row"><span data-i18n="autostart">التشغيل مع بدء النظام</span>
+            <input id="chk-autostart" type="checkbox"></label>
+          <label class="row"><span data-i18n="trayIcon">إظهار أيقونة الشريط</span>
+            <input id="chk-tray" type="checkbox"></label>
+        </div>
+      </section>
+
+      <!-- رمضان والتتبع -->
+      <section class="page" data-page="ramadan">
+        <h1 data-i18n="secRamadan">رمضان والتتبع</h1>
+        <div class="card">
+          <label class="row"><span data-i18n="ramadanMode">وضع رمضان</span>
+            <select id="sel-ramadan-mode">
+              <option value="auto" data-i18n="ramadanAuto">تلقائي</option>
+              <option value="on" data-i18n="ramadanOn">مفعّل</option>
+              <option value="off" data-i18n="ramadanOff">معطّل</option>
+            </select></label>
+          <label class="row"><span data-i18n="ramadanReminder">تنبيه قبل الإفطار بربع ساعة</span>
+            <input id="chk-ramadan-reminder" type="checkbox"></label>
+        </div>
+        <div class="card">
+          <label class="row"><span data-i18n="trackingEnable">تفعيل متابعة الصلاة</span>
+            <input id="chk-tracking" type="checkbox"></label>
+          <div id="tracking-body" hidden>
+            <div class="row"><span data-i18n="prayedOnTime">صليت في وقتها؟</span></div>
+            <div class="row wrap" id="tracking-checks"></div>
+            <p id="tracking-stats" class="about-text"></p>
+            <button id="btn-reset-tracking" type="button" class="action ghost" data-i18n="resetTracking">تصفير المتابعة</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- الاختصارات والنسخ الاحتياطي -->
+      <section class="page" data-page="shortcuts">
+        <h1 data-i18n="secShortcuts">الاختصارات والنسخ الاحتياطي</h1>
+        <div class="card">
+          <div class="card-title" data-i18n="shortcuts">اختصارات لوحة المفاتيح</div>
+          <label class="row"><span data-i18n="shortcutToggle">إظهار/إخفاء الويدجيت</span>
+            <input id="input-shortcut-toggle" type="text" dir="ltr" autocomplete="off"></label>
+          <label class="row"><span data-i18n="shortcutStop">إيقاف الأذان</span>
+            <input id="input-shortcut-stop" type="text" dir="ltr" autocomplete="off"></label>
+          <p id="shortcut-error" class="message" role="status"></p>
+        </div>
+        <div class="card">
+          <div class="card-title" data-i18n="backup">النسخ الاحتياطي للإعدادات</div>
+          <button id="btn-export-settings" type="button" class="action" data-i18n="exportSettings">تصدير الإعدادات</button>
+          <button id="btn-import-settings" type="button" class="action ghost" data-i18n="importSettings">استيراد الإعدادات</button>
+        </div>
+      </section>
+
+      <!-- حول والتحديث -->
+      <section class="page" data-page="about">
+        <h1 data-i18n="secAbout">حول والتحديث</h1>
+        <div class="card">
+          <div class="card-title" data-i18n="about">حول ميقات</div>
+          <p class="about-text"><span data-i18n="version">الإصدار</span> <span id="about-version" dir="ltr">0.1.0</span> · <span data-i18n="license">الترخيص: MIT</span></p>
+          <label class="row"><span data-i18n="autoUpdateCheck">التحقق التلقائي من التحديثات</span>
+            <input id="chk-auto-update" type="checkbox"></label>
+          <button id="btn-check-updates" type="button" class="action" data-i18n="checkUpdates">التحقق من التحديثات</button>
+          <button id="btn-install-update" type="button" class="action" hidden data-i18n="installUpdate">تثبيت التحديث</button>
+          <p id="update-status" class="message" role="status"></p>
+        </div>
+        <div class="card">
+          <button id="btn-open-releases" type="button" class="action ghost" data-i18n="releases">كل الإصدارات</button>
+          <button id="btn-open-repo" type="button" class="action ghost" data-i18n="repo">المشروع على GitHub</button>
+          <button id="btn-open-support" type="button" class="action ghost" data-i18n="support">ادعم المشروع</button>
+          <p class="about-text" data-i18n="redistribute"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="logic.js"></script>
+  <script src="i18n.js"></script>
+  <script src="settings.js"></script>
+  <script src="settings-app.js"></script>
+</body>
+</html>

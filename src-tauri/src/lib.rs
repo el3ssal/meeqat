@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, PhysicalPosition, Position, State, WindowEvent,
+    Emitter, Manager, PhysicalPosition, Position, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
@@ -39,11 +40,12 @@ struct AppState {
     toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     stop_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    settings_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
 /// Tray/notification labels per UI language.
-fn labels(lang: &str) -> [&'static str; 5] {
+fn labels(lang: &str) -> [&'static str; 6] {
     match lang {
         "ur" => [
             "ویجٹ دکھائیں/چھپائیں",
@@ -51,6 +53,7 @@ fn labels(lang: &str) -> [&'static str; 5] {
             "ٹرے آئیکن دکھائیں",
             "اذان روکیں",
             "بند کریں",
+            "ترتیبات",
         ],
         "id" => [
             "Tampilkan/sembunyikan widget",
@@ -58,6 +61,7 @@ fn labels(lang: &str) -> [&'static str; 5] {
             "Tampilkan ikon tray",
             "Hentikan adzan",
             "Keluar",
+            "Pengaturan",
         ],
         "tr" => [
             "Widgeti göster/gizle",
@@ -65,6 +69,7 @@ fn labels(lang: &str) -> [&'static str; 5] {
             "Tepsi simgesini göster",
             "Ezanı durdur",
             "Çıkış",
+            "Ayarlar",
         ],
         "fr" => [
             "Afficher/masquer le widget",
@@ -72,11 +77,12 @@ fn labels(lang: &str) -> [&'static str; 5] {
             "Afficher l'icône système",
             "Arrêter l'adhan",
             "Quitter",
+            "Paramètres",
         ],
         _ => labels_ar_en(lang),
     }
 }
-fn labels_ar_en(lang: &str) -> [&'static str; 5] {
+fn labels_ar_en(lang: &str) -> [&'static str; 6] {
     if lang == "en" {
         [
             "Show/hide widget",
@@ -84,6 +90,7 @@ fn labels_ar_en(lang: &str) -> [&'static str; 5] {
             "Show tray icon",
             "Stop adhan",
             "Quit",
+            "Settings",
         ]
     } else {
         [
@@ -92,6 +99,7 @@ fn labels_ar_en(lang: &str) -> [&'static str; 5] {
             "إظهار أيقونة الشريط",
             "إيقاف الأذان",
             "إغلاق",
+            "الإعدادات",
         ]
     }
 }
@@ -103,6 +111,7 @@ fn relabel_tray(app: &tauri::AppHandle, lang: &str) {
         (&state.toggle_item, l[0]),
         (&state.stop_item, l[3]),
         (&state.quit_item, l[4]),
+        (&state.settings_item, l[5]),
     ];
     for (slot, text) in plain {
         if let Some(item) = slot
@@ -1247,6 +1256,83 @@ fn quit_widget(app: tauri::AppHandle) {
     quit_app(&app);
 }
 
+/// Open (or focus) the separate settings window: large, centered,
+/// ~70% of the monitor (clamped), NOT maximized, native decorations
+/// (minimize/maximize/close + OS rounded corners where the OS
+/// provides them — Windows 11/macOS yes, Windows 10/Linux vary),
+/// non-modal: the widget keeps running behind it and clicking
+/// elsewhere is never blocked. Single instance: re-clicking the
+/// pin/tray item focuses the existing window.
+fn open_settings_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    // Size from the widget's monitor so it opens where he is looking.
+    let (mut width, mut height) = (1180.0_f64, 780.0_f64);
+    if let Some(main) = app.get_webview_window("main") {
+        if let Ok(Some(monitor)) = main.current_monitor() {
+            let factor = monitor.scale_factor();
+            let size = monitor.size();
+            let mw = size.width as f64 / factor;
+            let mh = size.height as f64 / factor;
+            width = (mw * 0.7).clamp(760.0, mw * 0.92);
+            height = (mh * 0.72).clamp(560.0, mh * 0.92);
+        }
+    }
+    let lang = app.state::<AppState>().store.load_settings().language;
+    let title = match lang.as_str() {
+        "en" => "Meeqat — Settings",
+        "ur" => "Meeqat — ترتیبات",
+        "id" => "Meeqat — Pengaturan",
+        "tr" => "Meeqat — Ayarlar",
+        "fr" => "Meeqat — Paramètres",
+        _ => "ميقات — الإعدادات",
+    };
+    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title(title)
+        .inner_size(width, height)
+        .min_inner_size(720.0, 520.0)
+        .center()
+        .decorations(true)
+        .resizable(true)
+        .maximizable(true)
+        .minimizable(true)
+        .skip_taskbar(false)
+        .always_on_bottom(false)
+        .visible_on_all_workspaces(false)
+        .transparent(false)
+        .shadow(true)
+        .focused(true)
+        .build();
+    if let Err(e) = built {
+        eprintln!("[meeqat] settings window failed to open: {e}");
+    }
+}
+
+#[tauri::command]
+fn open_settings(app: tauri::AppHandle) {
+    open_settings_window(&app);
+}
+
+/// Settings window saved something: tell the widget to re-read shell
+/// state + times so changes apply live (non-modal window).
+#[tauri::command]
+fn notify_settings_changed(app: tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.emit("settings-changed", ());
+    }
+}
+
+/// Stop adhan playback from the settings window (playback lives in
+/// the widget webview).
+#[tauri::command]
+fn stop_adhan(app: tauri::AppHandle) {
+    let _ = app.emit("stop-adhan", ());
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Second launch while running: show the widget (never hide it).
@@ -1288,6 +1374,7 @@ pub fn run() {
         // VISIBLE excluded for the same lockout reason as quit_app.
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_filter(|label| label == "main")
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         & !tauri_plugin_window_state::StateFlags::VISIBLE,
@@ -1308,6 +1395,7 @@ pub fn run() {
                 toggle_item: Mutex::new(None),
                 stop_item: Mutex::new(None),
                 quit_item: Mutex::new(None),
+                settings_item: Mutex::new(None),
                 pending_update: Mutex::new(None),
             });
             let handle = app.handle().clone();
@@ -1415,9 +1503,18 @@ pub fn run() {
             )?;
             let stop_adhan = MenuItem::with_id(app, "stop_adhan", l[3], true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", l[4], true, None::<&str>)?;
+            let settings_item =
+                MenuItem::with_id(app, "settings", l[5], true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&toggle, &stop_adhan, &autostart_item, &tray_item, &quit],
+                &[
+                    &toggle,
+                    &settings_item,
+                    &stop_adhan,
+                    &autostart_item,
+                    &tray_item,
+                    &quit,
+                ],
             )?;
             {
                 let state = handle.state::<AppState>();
@@ -1442,6 +1539,11 @@ pub fn run() {
                     .quit_item
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(quit.clone());
+                *state
+                    .settings_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    Some(settings_item.clone());
             }
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -1463,6 +1565,7 @@ pub fn run() {
                     "stop_adhan" => {
                         let _ = app.emit("stop-adhan", ());
                     }
+                    "settings" => open_settings_window(app),
                     "quit" => quit_app(app),
                     _ => {}
                 })
@@ -1520,14 +1623,16 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // Closing hides to tray instead of quitting.
-            WindowEvent::CloseRequested { api, .. } => {
+            // Closing the WIDGET hides to tray instead of quitting.
+            // The settings window closes for real (reopening recreates
+            // it); it is non-modal and never blocks the widget.
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
                 let _ = window.hide();
             }
             // Clicking the widget must not leave it floating above apps:
             // re-assert always-on-bottom when it loses focus.
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(false) if window.label() == "main" => {
                 let _ = window.set_always_on_bottom(true);
             }
             _ => {}
@@ -1557,7 +1662,10 @@ pub fn run() {
             list_monitors,
             set_monitor,
             hide_widget,
-            quit_widget
+            quit_widget,
+            open_settings,
+            notify_settings_changed,
+            stop_adhan
         ])
         .build(tauri::generate_context!())
         .expect("error while building Meeqat")

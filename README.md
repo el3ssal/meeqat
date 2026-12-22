@@ -33,14 +33,24 @@ and a live `HH:MM:SS` countdown to the next prayer.
   old path until you toggle autostart off/on in Meeqat; running Meeqat
   once as administrator may create a machine-wide (HKLM) startup entry
   that a later non-elevated toggle-off cannot remove — Meeqat verifies
-  after every toggle and shows the failure in the location panel
+  after every toggle and shows the failure in the settings window
   instead of pretending it worked; uninstalling does not remove the
   startup entry/Launch Agent, so turn autostart off before uninstalling
   if you want it gone.
+- **Settings in their own window** — click the pin on the widget (or
+  «الإعدادات» in the right-click / tray menu) and a large settings window
+  opens centered on screen (about 70% of the monitor, not maximized),
+  with native minimize/maximize/close and sidebar sections: Location &
+  times, Adhan & notifications, Appearance & language, Ramadan &
+  tracking, Shortcuts & backup, About & updates. It is non-modal: the
+  widget keeps running behind it, you can click elsewhere freely, and
+  every change applies to the widget immediately. Rounded corners come
+  from the OS window frame (Windows 11 and macOS round them; Windows 10
+  and some Linux desktops may show square corners).
 - **Tray icon** to show/hide or quit — and you can hide the tray icon
   entirely («إظهار أيقونة الشريط» in the right-click or tray menu). With the
   tray hidden you stay in control two ways: **right-click the widget**
-  (show/hide, location, autostart, tray icon, quit), or
+  (show/hide, settings, autostart, tray icon, quit), or
   **launch Meeqat again** while it is running, which shows the widget
   without changing your tray preference. Single instance.
 - **Location** — defaults to Benha, Egypt on first run. Change it from the
