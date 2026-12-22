@@ -23,13 +23,13 @@ struct AppState {
     cache_lock: Mutex<()>,
     /// Live tray handle + checkmarked menu items, kept so toggles from
     /// the widget context menu and the tray menu stay in sync.
-    tray: Mutex<Option<TrayIcon>>,
+    tray: Mutex<Option<TrayIcon<tauri::Wry>>>,
     /// Actual tray visibility: Tauri exposes `set_visible` but no
     /// getter, so this records the last successful apply (initially
     /// the startup apply). Failed applies leave it unchanged.
     tray_actual: Mutex<bool>,
-    autostart_item: Mutex<Option<CheckMenuItem>>,
-    tray_item: Mutex<Option<CheckMenuItem>>,
+    autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    tray_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 /// Actual shell state sent to the frontend (context-menu checkmarks +
