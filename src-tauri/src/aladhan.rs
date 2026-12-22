@@ -129,6 +129,8 @@ fn days_in_month(year: i32, month: u32) -> usize {
     }
 }
 
+pub type ParsedCalendar = (BTreeMap<String, DayTimes>, String, Option<(f64, f64)>);
+
 /// Parse + fully validate one month: exact day count for the requested
 /// month, every date inside it, no duplicates, requested method, one timezone.
 /// Returns (days, timezone). A truncated/short month never replaces cache.
@@ -137,7 +139,7 @@ pub fn parse_calendar(
     year: i32,
     month: u32,
     method: u32,
-) -> Result<(BTreeMap<String, DayTimes>, String, Option<(f64, f64)>), String> {
+) -> Result<ParsedCalendar, String> {
     let resp: ApiResponse = serde_json::from_str(body).map_err(|_| "bad_response".to_string())?;
     if resp.code != 200 || resp.data.len() != days_in_month(year, month) {
         return Err("bad_response".into());
