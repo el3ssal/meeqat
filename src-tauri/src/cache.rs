@@ -27,8 +27,7 @@ impl Location {
     pub fn label(&self) -> String {
         match self {
             Location::City { city, country }
-                if city.eq_ignore_ascii_case("Benha")
-                    && country.eq_ignore_ascii_case("Egypt") =>
+                if city.eq_ignore_ascii_case("Benha") && country.eq_ignore_ascii_case("Egypt") =>
             {
                 "بنها، مصر".to_string()
             }
@@ -49,7 +48,10 @@ impl Location {
                     Err("invalid_location".into())
                 }
             }
-            Location::Coords { latitude, longitude } => {
+            Location::Coords {
+                latitude,
+                longitude,
+            } => {
                 if (-90.0..=90.0).contains(latitude) && (-180.0..=180.0).contains(longitude) {
                     Ok(())
                 } else {
@@ -72,16 +74,115 @@ pub struct Cache {
     pub days: BTreeMap<String, DayTimes>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+fn default_form() -> String {
+    "wide".into()
+}
+fn default_scale() -> f64 {
+    1.0
+}
+fn default_true() -> bool {
+    true
+}
+
+/// Persisted user settings (`settings.json`). Every field has a serde
+/// default so an older file missing newer fields loads cleanly
+/// (migration-safe): autostart and tray icon default ON, and an explicit
+/// `false` written by the user is always respected.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Settings {
+    #[serde(default = "default_form")]
     pub form: String,
+    #[serde(default = "default_scale")]
     pub scale: f64,
+    /// User preference: launch Meeqat when the computer starts.
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// True once autostart registration has succeeded at least once.
+    /// Startup only auto-registers while this is false (first run /
+    /// migration / retry after a recorded failure), so turning autostart
+    /// off in Windows Settings / Task Manager is never overridden.
+    #[serde(default)]
+    pub autostart_registered: bool,
+    /// User preference: show the tray icon.
+    #[serde(default = "default_true")]
+    pub tray_visible: bool,
+    /// Last autostart registration failure, shown in the location panel
+    /// (never on the widget face). `None` when healthy.
+    #[serde(default)]
+    pub autostart_error: Option<String>,
+    /// Last tray show/hide failure, same surfacing as above.
+    #[serde(default)]
+    pub tray_error: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { form: "wide".into(), scale: 1.0 }
+        Self {
+            form: default_form(),
+            scale: default_scale(),
+            autostart: true,
+            autostart_registered: false,
+            tray_visible: true,
+            autostart_error: None,
+            tray_error: None,
+        }
     }
+}
+
+impl Settings {
+    fn clean(mut self) -> Self {
+        if self.form != "compact" {
+            self.form = "wide".into();
+        }
+        self.scale = if self.scale.is_finite() {
+            self.scale.clamp(0.6, 2.0)
+        } else {
+            1.0
+        };
+        for err in [&mut self.autostart_error, &mut self.tray_error] {
+            *err = err
+                .take()
+                .map(|e| e.chars().take(300).collect::<String>())
+                .filter(|e| !e.trim().is_empty());
+        }
+        self
+    }
+}
+
+/// Parse settings JSON with migration-safe, PER-FIELD tolerant defaults:
+/// each field is extracted independently, so one wrong-typed field can
+/// never reset the others — critically, an explicit `autostart: false`
+/// survives a corrupt sibling field and is never silently re-enabled.
+/// Corrupt/non-object input falls back to defaults rather than failing
+/// startup. Mirrored for the plain-browser dev path in
+/// `src/settings.js` (same cases tested both sides); the Rust copy is
+/// authoritative in the shipped app.
+pub fn parse_settings(raw: &str) -> Settings {
+    let value: serde_json::Value = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
+    let get = |key: &str| value.get(key);
+    let not_false = |key: &str| !matches!(get(key), Some(serde_json::Value::Bool(false)));
+    let string = |key: &str| {
+        get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    };
+    Settings {
+        form: string("form").unwrap_or_else(default_form),
+        scale: get("scale")
+            .and_then(|v| v.as_f64())
+            .filter(|s| s.is_finite())
+            .unwrap_or_else(default_scale),
+        autostart: not_false("autostart"),
+        autostart_registered: matches!(
+            get("autostart_registered"),
+            Some(serde_json::Value::Bool(true))
+        ),
+        tray_visible: not_false("tray_visible"),
+        autostart_error: string("autostart_error"),
+        tray_error: string("tray_error"),
+    }
+    .clean()
 }
 
 /// "05:15" or Aladhan's "05:15 (EET)" -> minutes since midnight.
@@ -105,7 +206,14 @@ pub fn normalize_time(s: &str) -> Option<String> {
 }
 
 pub fn day_is_valid(day: &DayTimes) -> bool {
-    let seq = [&day.fajr, &day.sunrise, &day.dhuhr, &day.asr, &day.maghrib, &day.isha];
+    let seq = [
+        &day.fajr,
+        &day.sunrise,
+        &day.dhuhr,
+        &day.asr,
+        &day.maghrib,
+        &day.isha,
+    ];
     let mut prev: Option<u32> = None;
     for t in seq {
         match parse_time_to_minutes(t) {
@@ -120,7 +228,10 @@ pub fn cache_is_valid(cache: &Cache) -> bool {
     cache.method == 5
         && cache.location.validate().is_ok()
         && !cache.days.is_empty()
-        && cache.days.iter().all(|(k, v)| valid_date_key(k) && day_is_valid(v))
+        && cache
+            .days
+            .iter()
+            .all(|(k, v)| valid_date_key(k) && day_is_valid(v))
 }
 
 pub fn valid_date_key(k: &str) -> bool {
@@ -156,11 +267,18 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub struct Store {
     dir: PathBuf,
+    /// Serializes settings read-modify-write so a form/scale save can
+    /// never clobber autostart/tray fields written by a toggle (or the
+    /// reverse).
+    settings_lock: std::sync::Mutex<()>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            settings_lock: std::sync::Mutex::new(()),
+        }
     }
     fn cache_path(&self) -> PathBuf {
         self.dir.join("cache.json")
@@ -184,26 +302,26 @@ impl Store {
     }
 
     pub fn load_settings(&self) -> Settings {
-        fs::read_to_string(self.settings_path())
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
-            .map(|mut s| {
-                if s.form != "compact" {
-                    s.form = "wide".into();
-                }
-                s.scale = s.scale.clamp(0.6, 2.0);
-                s
-            })
-            .unwrap_or_default()
+        match fs::read_to_string(self.settings_path()) {
+            Ok(raw) => parse_settings(&raw),
+            Err(_) => Settings::default(),
+        }
     }
 
-    pub fn save_settings(&self, settings: &Settings) -> Result<(), String> {
-        let clean = Settings {
-            form: if settings.form == "compact" { "compact".into() } else { "wide".into() },
-            scale: settings.scale.clamp(0.6, 2.0),
-        };
+    /// The ONLY way settings are written: load current, mutate the fields
+    /// the caller owns, clean, write atomically. Untouched fields (e.g.
+    /// autostart/tray during a form/scale save) are preserved.
+    pub fn update_settings<F: FnOnce(&mut Settings)>(&self, mutate: F) -> Result<Settings, String> {
+        let _guard = self
+            .settings_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut settings = self.load_settings();
+        mutate(&mut settings);
+        let clean = settings.clean();
         let raw = serde_json::to_string(&clean).map_err(|_| "io_error".to_string())?;
-        atomic_write(&self.settings_path(), raw.as_bytes()).map_err(|_| "io_error".to_string())
+        atomic_write(&self.settings_path(), raw.as_bytes()).map_err(|_| "io_error".to_string())?;
+        Ok(clean)
     }
 }
 
@@ -249,7 +367,10 @@ mod tests {
         let mut days = BTreeMap::new();
         days.insert("2026-12-22".to_string(), day());
         let good = Cache {
-            location: Location::City { city: "Benha".into(), country: "Egypt".into() },
+            location: Location::City {
+                city: "Benha".into(),
+                country: "Egypt".into(),
+            },
             method: 5,
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 0,
@@ -267,14 +388,30 @@ mod tests {
 
     #[test]
     fn location_validation() {
-        assert!(Location::City { city: " Benha ".into(), country: "Egypt".into() }
-            .validate()
-            .is_ok());
-        assert!(Location::City { city: "".into(), country: "Egypt".into() }
-            .validate()
-            .is_err());
-        assert!(Location::Coords { latitude: 30.46, longitude: 31.18 }.validate().is_ok());
-        assert!(Location::Coords { latitude: 91.0, longitude: 0.0 }.validate().is_err());
+        assert!(Location::City {
+            city: " Benha ".into(),
+            country: "Egypt".into()
+        }
+        .validate()
+        .is_ok());
+        assert!(Location::City {
+            city: "".into(),
+            country: "Egypt".into()
+        }
+        .validate()
+        .is_err());
+        assert!(Location::Coords {
+            latitude: 30.46,
+            longitude: 31.18
+        }
+        .validate()
+        .is_ok());
+        assert!(Location::Coords {
+            latitude: 91.0,
+            longitude: 0.0
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
@@ -284,7 +421,10 @@ mod tests {
         let mut days = BTreeMap::new();
         days.insert("2026-12-22".to_string(), day());
         let cache = Cache {
-            location: Location::City { city: "Benha".into(), country: "Egypt".into() },
+            location: Location::City {
+                city: "Benha".into(),
+                country: "Egypt".into(),
+            },
             method: 5,
             timezone: "Africa/Cairo".into(),
             fetched_at_unix: 1,
@@ -294,6 +434,74 @@ mod tests {
         assert_eq!(store.load_cache().unwrap().days.len(), 1);
         fs::write(dir.join("cache.json"), "{not json").unwrap();
         assert!(store.load_cache().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_migration_old_file_defaults_autostart_and_tray_on() {
+        // Batch 1 settings.json: only form + scale.
+        let s = parse_settings(r#"{"form":"compact","scale":1.5}"#);
+        assert_eq!(s.form, "compact");
+        assert_eq!(s.scale, 1.5);
+        assert!(s.autostart);
+        assert!(!s.autostart_registered);
+        assert!(s.tray_visible);
+        assert_eq!(s.autostart_error, None);
+        assert_eq!(s.tray_error, None);
+    }
+
+    #[test]
+    fn settings_explicit_false_is_respected() {
+        let s =
+            parse_settings(r#"{"form":"wide","scale":1.0,"autostart":false,"tray_visible":false}"#);
+        assert!(!s.autostart);
+        assert!(!s.tray_visible);
+    }
+
+    #[test]
+    fn settings_corrupt_or_partial_falls_back_to_defaults() {
+        assert_eq!(parse_settings("{not json"), Settings::default());
+        assert_eq!(parse_settings("{}"), Settings::default());
+        let s = parse_settings(r#"{"form":"bogus","scale":99}"#);
+        assert_eq!(s.form, "wide");
+        assert_eq!(s.scale, 2.0);
+        assert!(s.autostart && s.tray_visible);
+    }
+
+    #[test]
+    fn settings_mixed_valid_keeps_explicit_opt_out() {
+        // One wrong-typed field must not reset the rest: the explicit
+        // autostart/tray opt-out survives a corrupt scale.
+        let s = parse_settings(
+            r#"{"autostart":false,"tray_visible":false,"scale":"big","form":"compact"}"#,
+        );
+        assert!(!s.autostart);
+        assert!(!s.tray_visible);
+        assert_eq!(s.scale, 1.0);
+        assert_eq!(s.form, "compact");
+    }
+
+    #[test]
+    fn settings_update_preserves_untouched_fields() {
+        let dir = std::env::temp_dir().join(format!("meeqat-test-settings-{}", std::process::id()));
+        let store = Store::new(dir.clone());
+        // User turns autostart + tray off.
+        store
+            .update_settings(|s| {
+                s.autostart = false;
+                s.tray_visible = false;
+            })
+            .unwrap();
+        // A later form/scale save must not re-enable either.
+        let after = store
+            .update_settings(|s| {
+                s.form = "compact".into();
+                s.scale = 1.25;
+            })
+            .unwrap();
+        assert!(!after.autostart);
+        assert!(!after.tray_visible);
+        assert_eq!(store.load_settings(), after);
         let _ = fs::remove_dir_all(&dir);
     }
 }

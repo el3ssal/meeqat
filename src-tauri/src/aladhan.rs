@@ -177,12 +177,20 @@ pub async fn fetch_cache(location: &Location, year: i32, month: u32) -> Result<C
         return Err("invalid_location".into());
     }
     let client = client()?;
-    let (next_year, next_month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
     for (y, m) in [(year, month), (next_year, next_month)] {
         let url = month_url(location, y, m);
-        let resp = client.get(&url).send().await.map_err(|_| "offline".to_string())?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|_| "offline".to_string())?;
         let status = resp.status();
         if status.is_client_error() {
             return Err("not_found".into());
@@ -259,12 +267,18 @@ mod tests {
 
     #[test]
     fn urls_are_https_method5_and_encoded() {
-        let city = Location::City { city: "Benha City".into(), country: "Egypt".into() };
+        let city = Location::City {
+            city: "Benha City".into(),
+            country: "Egypt".into(),
+        };
         let url = month_url(&city, 2026, 12);
         assert!(url.starts_with("https://api.aladhan.com/v1/calendarByCity/2026/12?"));
         assert!(url.contains("city=Benha%20City"));
         assert!(url.ends_with("method=5"));
-        let coords = Location::Coords { latitude: 30.46, longitude: 31.18 };
+        let coords = Location::Coords {
+            latitude: 30.46,
+            longitude: 31.18,
+        };
         assert!(month_url(&coords, 2026, 12).contains("/v1/calendar/2026/12?latitude=30.46"));
     }
 }

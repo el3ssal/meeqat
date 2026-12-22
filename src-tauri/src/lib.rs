@@ -4,17 +4,40 @@ mod cache;
 use cache::{Cache, Location, Settings, Store};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    menu::{CheckMenuItem, Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, State, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt as _;
 
 struct AppState {
     store: Store,
     /// Bumped on every explicit location change; background refreshes
     /// capture it and refuse to overwrite a newer location.
     generation: std::sync::atomic::AtomicU64,
+    /// Live tray handle + checkmarked menu items, kept so toggles from
+    /// the widget context menu and the tray menu stay in sync.
+    tray: Mutex<Option<TrayIcon>>,
+    /// Actual tray visibility: Tauri exposes `set_visible` but no
+    /// getter, so this records the last successful apply (initially
+    /// the startup apply). Failed applies leave it unchanged.
+    tray_actual: Mutex<bool>,
+    autostart_item: Mutex<Option<CheckMenuItem>>,
+    tray_item: Mutex<Option<CheckMenuItem>>,
+}
+
+/// Actual shell state sent to the frontend (context-menu checkmarks +
+/// location-panel status line; never rendered on the widget face).
+/// `autostart` is queried from the OS registration via the plugin,
+/// `tray_visible` is the last successfully applied visibility.
+#[derive(Serialize, Clone)]
+struct ShellState {
+    autostart: bool,
+    tray_visible: bool,
+    autostart_error: Option<String>,
+    tray_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -30,7 +53,10 @@ struct StatePayload {
 
 fn default_location() -> Location {
     // First run, silently: Benha, Egypt.
-    Location::City { city: "Benha".into(), country: "Egypt".into() }
+    Location::City {
+        city: "Benha".into(),
+        country: "Egypt".into(),
+    }
 }
 
 fn payload(cache: &Cache, settings: &Settings, source: &str) -> StatePayload {
@@ -60,9 +86,7 @@ async fn load_state(
     let settings = state.store.load_settings();
     if let Some(cached) = state.store.load_cache() {
         if cached.days.contains_key(&today) {
-            let generation = state
-                .generation
-                .load(std::sync::atomic::Ordering::SeqCst);
+            let generation = state.generation.load(std::sync::atomic::Ordering::SeqCst);
             // Usable offline. Refresh in background; notify frontend.
             let location = cached.location.clone();
             let handle = app.clone();
@@ -70,11 +94,7 @@ async fn load_state(
                 if let Ok(fresh) = aladhan::fetch_cache(&location, year, month).await {
                     // A location change during the refresh wins.
                     let current = handle.state::<AppState>();
-                    if current
-                        .generation
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                        != generation
-                    {
+                    if current.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
                         return;
                     }
                     if current.store.save_cache(&fresh).is_ok() {
@@ -137,7 +157,153 @@ async fn sync_location(
 
 #[tauri::command]
 fn save_settings(state: State<'_, AppState>, form: String, scale: f64) -> Result<(), String> {
-    state.store.save_settings(&Settings { form, scale })
+    // update_settings preserves autostart/tray fields (see cache.rs).
+    state
+        .store
+        .update_settings(|s| {
+            s.form = form;
+            s.scale = scale;
+        })
+        .map(|_| ())
+}
+
+/// Query real state: autostart from the OS registration (plugin
+/// `is_enabled`), tray from the last successful `set_visible` apply.
+fn shell_state(app: &tauri::AppHandle) -> ShellState {
+    let state = app.state::<AppState>();
+    let mut settings = state.store.load_settings();
+    let (autostart, autostart_error) = match app.autolaunch().is_enabled() {
+        Ok(actual) => {
+            // Clear a stale stored error once reality matches the
+            // preference again (e.g. fixed outside the app).
+            if actual == settings.autostart && settings.autostart_error.is_some() {
+                let _ = state.store.update_settings(|s| s.autostart_error = None);
+                settings.autostart_error = None;
+            }
+            (actual, settings.autostart_error)
+        }
+        Err(e) => (settings.autostart, Some(e.to_string())),
+    };
+    ShellState {
+        autostart,
+        tray_visible: *state
+            .tray_actual
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        autostart_error,
+        tray_error: settings.tray_error,
+    }
+}
+
+/// Reflect real state in the tray menu checkmarks.
+fn sync_tray_checks(app: &tauri::AppHandle) {
+    let shell = shell_state(app);
+    let state = app.state::<AppState>();
+    let autostart_item = state
+        .autostart_item
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(item) = autostart_item {
+        let _ = item.set_checked(shell.autostart);
+    }
+    let tray_item = state
+        .tray_item
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(item) = tray_item {
+        let _ = item.set_checked(shell.tray_visible);
+    }
+}
+
+/// Enable/disable OS autostart, then verify by querying the plugin and
+/// persist preference + any failure. Never assumes success.
+fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> ShellState {
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    let actual = manager.is_enabled().ok();
+    let error = match (&result, actual) {
+        (Err(e), _) => Some(e.to_string()),
+        (Ok(()), Some(a)) if a != enabled => {
+            Some("autostart state did not change after toggle".to_string())
+        }
+        (Ok(()), None) => Some("could not verify autostart state".to_string()),
+        _ => None,
+    };
+    let state = app.state::<AppState>();
+    let _ = state.store.update_settings(|s| {
+        s.autostart = enabled;
+        s.autostart_registered = enabled && error.is_none();
+        s.autostart_error = error;
+    });
+    sync_tray_checks(app);
+    shell_state(app)
+}
+
+/// Show/hide the tray icon. Preference is persisted only on a
+/// successful apply; failure is recorded and surfaced, and the
+/// checkmark keeps showing the real (unchanged) visibility.
+fn apply_tray_visible(app: &tauri::AppHandle, visible: bool) -> ShellState {
+    let state = app.state::<AppState>();
+    let tray = state
+        .tray
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let result = match tray {
+        Some(tray) => tray.set_visible(visible).map_err(|e| e.to_string()),
+        None => Err("tray icon unavailable".to_string()),
+    };
+    match result {
+        Ok(()) => {
+            *state
+                .tray_actual
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = visible;
+            let _ = state.store.update_settings(|s| {
+                s.tray_visible = visible;
+                s.tray_error = None;
+            });
+        }
+        Err(e) => {
+            let _ = state.store.update_settings(|s| {
+                s.tray_error = Some(e);
+            });
+        }
+    }
+    sync_tray_checks(app);
+    shell_state(app)
+}
+
+#[tauri::command]
+fn get_shell_state(app: tauri::AppHandle) -> ShellState {
+    shell_state(&app)
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> ShellState {
+    apply_autostart(&app, enabled)
+}
+
+#[tauri::command]
+fn set_tray_visible(app: tauri::AppHandle, visible: bool) -> ShellState {
+    apply_tray_visible(&app, visible)
+}
+
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        // Unminimize + focus so a tray/second-launch show is never
+        // invisibly behind a maximized app; the Focused(false)
+        // handler re-asserts always-on-bottom after focus loss.
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn toggle_window(app: &tauri::AppHandle) {
@@ -145,26 +311,73 @@ fn toggle_window(app: &tauri::AppHandle) {
         if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
         } else {
-            let _ = window.show();
-            // Re-assert desktop level after showing (see MASTER.md limits).
-            let _ = window.set_always_on_bottom(true);
+            show_window(app);
         }
     }
 }
 
+fn quit_app(app: &tauri::AppHandle) {
+    // Explicit save: close-to-tray + exit may skip the plugin's
+    // on-close hook.
+    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+    // Never persist VISIBLE: hide -> quit -> relaunch must not restore
+    // an invisible window (lockout when the tray icon is hidden).
+    let _ = app.save_window_state(StateFlags::all() & !StateFlags::VISIBLE);
+    app.exit(0);
+}
+
+#[tauri::command]
+fn hide_widget(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn quit_widget(app: tauri::AppHandle) {
+    quit_app(&app);
+}
+
 pub fn run() {
     tauri::Builder::default()
+        // Second launch while running: show the widget (never hide it).
+        // This is the regain-control path when the tray icon is hidden;
+        // the saved tray preference is not touched.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            toggle_window(app);
+            show_window(app);
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Official autostart plugin, Rust-side only (the frontend calls
+        // our own commands, so no autostart capability permissions are
+        // granted). macOS uses the builder default: LaunchAgent plist.
+        // app_name is the entry name shown in Windows Startup settings /
+        // Task Manager.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("Meeqat")
+                .build(),
+        )
+        // VISIBLE excluded for the same lockout reason as quit_app.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(AppState {
                 store: Store::new(dir),
                 generation: std::sync::atomic::AtomicU64::new(0),
+                tray: Mutex::new(None),
+                tray_actual: Mutex::new(true),
+                autostart_item: Mutex::new(None),
+                tray_item: Mutex::new(None),
             });
+            let handle = app.handle().clone();
+            let settings = handle.state::<AppState>().store.load_settings();
 
             if let Some(window) = app.get_webview_window("main") {
                 // Sits on the desktop, below other windows. Tauri config
@@ -172,23 +385,62 @@ pub fn run() {
                 let _ = window.set_always_on_bottom(true);
             }
 
-            // Tray: show/hide + quit.
-            let toggle = MenuItem::with_id(app, "toggle", "إظهار / إخفاء", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "خروج", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle, &quit])?;
+            // Tray menu: show/hide, autostart + tray-icon toggles with
+            // checkmarks reflecting real state, quit. Same Arabic
+            // labels as the widget right-click menu.
+            let toggle =
+                MenuItem::with_id(app, "toggle", "إظهار/إخفاء الويدجيت", true, None::<&str>)?;
+            let autostart_item = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "التشغيل مع بدء النظام",
+                true,
+                handle
+                    .autolaunch()
+                    .is_enabled()
+                    .unwrap_or(settings.autostart),
+                None::<&str>,
+            )?;
+            let tray_item = CheckMenuItem::with_id(
+                app,
+                "tray_visible",
+                "إظهار أيقونة الشريط",
+                true,
+                settings.tray_visible,
+                None::<&str>,
+            )?;
+            let quit = MenuItem::with_id(app, "quit", "إغلاق", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&toggle, &autostart_item, &tray_item, &quit])?;
+            {
+                let state = handle.state::<AppState>();
+                *state
+                    .autostart_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    Some(autostart_item.clone());
+                *state
+                    .tray_item
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tray_item.clone());
+            }
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .tooltip("Meeqat — ميقات")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "toggle" => toggle_window(app),
-                    "quit" => {
-                        // Explicit save: close-to-tray + exit may skip
-                        // the plugin's on-close hook.
-                        use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-                        let _ = app.save_window_state(StateFlags::all());
-                        app.exit(0);
+                    // Toggle against the real OS state, not the checkmark.
+                    "autostart" => {
+                        let actual = app.autolaunch().is_enabled().unwrap_or_else(|_| {
+                            app.state::<AppState>().store.load_settings().autostart
+                        });
+                        apply_autostart(app, !actual);
                     }
+                    "tray_visible" => {
+                        let actual = shell_state(app).tray_visible;
+                        apply_tray_visible(app, !actual);
+                    }
+                    "quit" => quit_app(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -204,7 +456,31 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            let tray = tray.build(app)?;
+            {
+                let state = handle.state::<AppState>();
+                *state
+                    .tray
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tray);
+            }
+
+            // Autostart ON by default from first run: register only
+            // until registration has succeeded once (first run /
+            // migration / retry after a recorded failure). After that,
+            // an OS-level opt-out (Windows Settings / Task Manager,
+            // macOS Login Items) is respected and never overridden.
+            // An explicit in-app opt-out is enforced if a registration
+            // reappears.
+            if settings.autostart && !settings.autostart_registered {
+                apply_autostart(&handle, true);
+            } else if !settings.autostart && handle.autolaunch().is_enabled().unwrap_or(false) {
+                apply_autostart(&handle, false);
+            }
+            // Tray visibility preference (default visible). Failure is
+            // recorded in settings and shown in the location panel.
+            apply_tray_visible(&handle, settings.tray_visible);
+            sync_tray_checks(&handle);
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -220,7 +496,27 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![load_state, sync_location, save_settings])
-        .run(tauri::generate_context!())
-        .expect("error while running Meeqat");
+        .invoke_handler(tauri::generate_handler![
+            load_state,
+            sync_location,
+            save_settings,
+            get_shell_state,
+            set_autostart,
+            set_tray_visible,
+            hide_widget,
+            quit_widget
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Meeqat")
+        .run(|app_handle, event| {
+            // macOS relaunch/Dock click while running arrives here,
+            // not via single-instance: show the widget (tray-hidden
+            // regain-control path). Variant exists on macOS only.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_window(app_handle);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }
