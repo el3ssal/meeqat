@@ -32,6 +32,10 @@ struct ApiDay {
 struct ApiMeta {
     timezone: String,
     method: ApiMethod,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,14 +137,22 @@ pub fn parse_calendar(
     year: i32,
     month: u32,
     method: u32,
-) -> Result<(BTreeMap<String, DayTimes>, String), String> {
+) -> Result<(BTreeMap<String, DayTimes>, String, Option<(f64, f64)>), String> {
     let resp: ApiResponse = serde_json::from_str(body).map_err(|_| "bad_response".to_string())?;
     if resp.code != 200 || resp.data.len() != days_in_month(year, month) {
         return Err("bad_response".into());
     }
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
+    let mut coords: Option<(f64, f64)> = None;
     for entry in resp.data {
+        if coords.is_none() {
+            if let (Some(lat), Some(lng)) = (entry.meta.latitude, entry.meta.longitude) {
+                if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) {
+                    coords = Some((lat, lng));
+                }
+            }
+        }
         if entry.meta.method.id != method || !valid_timezone(&entry.meta.timezone) {
             return Err("bad_response".into());
         }
@@ -167,7 +179,7 @@ pub fn parse_calendar(
         }
         days.insert(key, day);
     }
-    Ok((days, timezone))
+    Ok((days, timezone, coords))
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -209,6 +221,18 @@ pub async fn fetch_cache(
     };
     let mut days = BTreeMap::new();
     let mut timezone = String::new();
+    let mut coords: Option<(f64, f64)> = match location {
+        Location::Coords {
+            latitude,
+            longitude,
+        } => Some((*latitude, *longitude)),
+        Location::City { city, country }
+            if city.eq_ignore_ascii_case("Benha") && country.eq_ignore_ascii_case("Egypt") =>
+        {
+            Some((30.4668, 31.1848))
+        }
+        _ => None,
+    };
     for (y, m) in [(year, month), (next_year, next_month)] {
         let url = month_url(location, y, m, school, method);
         let resp = client
@@ -240,7 +264,10 @@ pub async fn fetch_cache(
             buf.extend_from_slice(&chunk);
         }
         let body = String::from_utf8(buf).map_err(|_| "bad_response".to_string())?;
-        let (month_days, month_tz) = parse_calendar(&body, y, m, method)?;
+        let (month_days, month_tz, month_coords) = parse_calendar(&body, y, m, method)?;
+        if coords.is_none() {
+            coords = month_coords;
+        }
         if timezone.is_empty() {
             timezone = month_tz;
         } else if timezone != month_tz {
@@ -265,6 +292,8 @@ pub async fn fetch_cache(
         school,
         country,
         timezone,
+        latitude: coords.map(|c| c.0),
+        longitude: coords.map(|c| c.1),
         fetched_at_unix,
         days,
     })
@@ -289,7 +318,7 @@ mod tests {
 
     #[test]
     fn parses_calendar_and_strips_timezone_suffixes() {
-        let (days, tz) = parse_calendar(&sample_month(), 2026, 12, 5).unwrap();
+        let (days, tz, _) = parse_calendar(&sample_month(), 2026, 12, 5).unwrap();
         assert_eq!(tz, "Africa/Cairo");
         assert_eq!(days.len(), 31);
         let day = &days["2026-12-22"];

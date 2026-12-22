@@ -12,7 +12,7 @@
       <header class="pill">
         <div class="pill-text">
           <span id="wide-next-name" class="pill-name">—</span>
-          <span class="pill-label" data-i18n="untilAdhan">تبقى على الأذان</span>
+          <span class="pill-label" id="pill-label" data-i18n="untilAdhan">تبقى على الأذان</span>
         </div>
         <div id="wide-countdown" class="countdown" dir="ltr"><span id="count-main">--:--</span><span id="count-sec" class="count-sec">:--</span></div>
       </header>
@@ -22,6 +22,7 @@
         <div class="col" id="col-left"></div>
       </div>
       <div id="hijri-date" class="hijri" aria-hidden="true"></div>
+      <div id="tracking-row" class="tracking-row" hidden></div>
     </section>
 
 
@@ -91,10 +92,7 @@
       <div class="panel-settings">
         <label class="panel-row">
           <span data-i18n="language">لغة الواجهة</span>
-          <select id="sel-language">
-            <option value="ar">العربية</option>
-            <option value="en">English</option>
-          </select>
+          <select id="sel-language"></select>
         </label>
         <label class="panel-row">
           <span data-i18n="calcMethod">طريقة الحساب</span>
@@ -129,6 +127,78 @@
           <button id="btn-reset-offsets" type="button" class="panel-action" data-i18n="resetOffsets">تصفير التعديلات</button>
         </div>
       </div>
+
+      <div class="panel-settings">
+        <label class="panel-row">
+          <span data-i18n="ramadanMode">وضع رمضان</span>
+          <select id="sel-ramadan-mode">
+            <option value="auto" data-i18n="ramadanAuto">تلقائي</option>
+            <option value="on" data-i18n="ramadanOn">مفعّل</option>
+            <option value="off" data-i18n="ramadanOff">معطّل</option>
+          </select>
+        </label>
+        <label class="panel-row">
+          <span data-i18n="ramadanReminder">تنبيه قبل الإفطار بربع ساعة</span>
+          <input id="chk-ramadan-reminder" type="checkbox">
+        </label>
+        <label class="panel-row">
+          <span data-i18n="highLat">قاعدة خطوط العرض العالية</span>
+          <select id="sel-high-lat">
+            <option value="angle" data-i18n="highLatAngle">حسب الزاوية</option>
+            <option value="seventh" data-i18n="highLatSeventh">سبع الليل</option>
+            <option value="middle" data-i18n="highLatMiddle">منتصف الليل</option>
+          </select>
+        </label>
+        <div class="panel-row" role="group" aria-label="shortcuts">
+          <span data-i18n="shortcuts">اختصارات لوحة المفاتيح</span>
+        </div>
+        <label class="panel-row">
+          <span data-i18n="shortcutToggle">إظهار/إخفاء الويدجيت</span>
+          <input id="input-shortcut-toggle" type="text" dir="ltr" autocomplete="off">
+        </label>
+        <label class="panel-row">
+          <span data-i18n="shortcutStop">إيقاف الأذان</span>
+          <input id="input-shortcut-stop" type="text" dir="ltr" autocomplete="off">
+        </label>
+        <p id="shortcut-error" class="panel-message" role="status"></p>
+        <div class="panel-row" role="group" aria-label="backup">
+          <span data-i18n="backup">النسخ الاحتياطي للإعدادات</span>
+        </div>
+        <button id="btn-export-settings" type="button" class="panel-action" data-i18n="exportSettings">تصدير الإعدادات</button>
+        <button id="btn-import-settings" type="button" class="panel-action" data-i18n="importSettings">استيراد الإعدادات</button>
+      </div>
+
+      <div class="panel-settings" id="tracking-section">
+        <label class="panel-row">
+          <span data-i18n="trackingEnable">تفعيل متابعة الصلاة</span>
+          <input id="chk-tracking" type="checkbox">
+        </label>
+        <div id="tracking-body" hidden>
+          <div class="panel-row"><span data-i18n="prayedOnTime">صليت في وقتها؟</span></div>
+          <div class="panel-row panel-prayers" id="tracking-checks"></div>
+          <p id="tracking-stats" class="panel-about"></p>
+          <button id="btn-reset-tracking" type="button" class="panel-action" data-i18n="resetTracking">تصفير المتابعة</button>
+        </div>
+        <label class="panel-row">
+          <span data-i18n="monitor">الشاشة</span>
+          <select id="sel-monitor"></select>
+        </label>
+      </div>
+      <div class="panel-settings" id="about-section">
+        <div class="panel-row"><strong data-i18n="about">حول ميقات</strong></div>
+        <p class="panel-about"><span data-i18n="version">الإصدار</span> <span id="about-version" dir="ltr">0.1.0</span> · <span data-i18n="license">الترخيص: MIT</span></p>
+        <label class="panel-row">
+          <span data-i18n="autoUpdateCheck">التحقق التلقائي من التحديثات</span>
+          <input id="chk-auto-update" type="checkbox">
+        </label>
+        <button id="btn-check-updates" type="button" class="panel-action" data-i18n="checkUpdates">التحقق من التحديثات</button>
+        <button id="btn-install-update" type="button" class="panel-action" hidden data-i18n="installUpdate">تثبيت التحديث</button>
+        <p id="update-status" class="panel-message" role="status"></p>
+        <button id="btn-open-releases" type="button" class="panel-action" data-i18n="releases">كل الإصدارات</button>
+        <button id="btn-open-repo" type="button" class="panel-action" data-i18n="repo">المشروع على GitHub</button>
+        <button id="btn-open-support" type="button" class="panel-action" data-i18n="support">ادعم المشروع</button>
+        <p class="panel-about" data-i18n="redistribute"></p>
+      </div>
       <!-- Shell state (autostart / tray) lives in the panel only,
            never as a status sentence on the widget face. -->
       <p id="panel-shell-status" class="panel-shell"></p>
@@ -147,6 +217,7 @@
     </nav>
   </main>
   <script src="logic.js"></script>
+  <script src="calc.js"></script>
   <script src="i18n.js"></script>
   <script src="settings.js"></script>
   <script src="app.js"></script>

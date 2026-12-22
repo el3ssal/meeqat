@@ -309,3 +309,46 @@ CI-gated (no GTK/WebKit dev libs in VM).
   Asim Javed (CC0); no licensed Fajr alternative exists, Fajr keeps
   Malmö recording for all choices. See assets/adhan-LICENSE.md.
   Recordings not listened to; Ahmed should listen before shipping.
+
+## Strength batch (22 Dec 2026, Ahmed-approved, local, no push)
+- Local calc engine `src/calc.js` (from-scratch solar equations, all 23
+  method params verified vs Aladhan /v1/methods, Asr school, high-lat
+  angle/seventh/middle default angle, polar fallback documented).
+  Frontend localDays() is PRIMARY when coords known (cache stores
+  lat/lng from API meta / geolocation / Benha default 30.4668,31.1848);
+  internet cache = verification/refresh + fallback. VALIDATION GAP:
+  api.aladhan.com calendar returned HTTP 403 to fetch tools 22 Dec, so
+  Benha/Makkah/London/Jakarta seasonal fixtures could NOT be retrieved
+  and were not fabricated; only fixture is Benha 22 Dec 2026 method 5,
+  reproduced exactly (max diff 0). tests/calc.test.js asserts ≤2 min
+  for any fixture added later. Seasonal validation still owed (CI/PC
+  with real network or Ahmed's browser).
+- Ramadan mode auto (Hijri month 9 ±adjust) / on / off; header iftar/
+  suhoor countdown; optional pre-Maghrib reminder (separate toggle,
+  default off, reuses reminder dedupe; only Maghrib when main reminder off).
+- Global shortcuts Ctrl+Alt+M toggle, Ctrl+Alt+S stop adhan; editable
+  in panel, conflict persisted to shortcut_error + shown in panel.
+- Settings backup export/import via Rust dialog (versioned envelope,
+  validated, 200KB cap); includes tracking.
+- Auto-update: tauri-plugin-updater + process, endpoint GitHub Releases
+  latest.json, auto-check default ON notify-only, install on click,
+  passive NSIS currentUser same productName/identifier = in-place.
+  Updater keypair generated: public key in tauri.conf.json; PRIVATE key
+  OUTSIDE tree at ~/workspace/prayer-widget-updater-private.key (600).
+  Ahmed must back it up + add GitHub secret TAURI_SIGNING_PRIVATE_KEY
+  (workflow release job on v* tags signs + latest.json, draft release;
+  workflow split-push via his Chrome). Losing key = no signed updates.
+- Languages ar/en/ur/id/tr/fr full UI (Urdu RTL), i18n completeness
+  test; METHODS/MUEZZINS labels nested (labels.id vs numeric id).
+- About section: version, check/install update, releases/repo/Ko-fi
+  (allowlisted opener), MIT, redistribution statement ar/en (+ur/id/
+  tr/fr short) — wording flagged for Ahmed approval.
+- Prayer tracking opt-in default OFF: per-prayer today checks in panel
+  + subtle widget row (hidden when off, prototype intact), stats
+  today/streak/7/30%, local only, reset, in backup. Calm wording.
+- Multi-monitor: list_monitors/set_monitor, panel select, remembered,
+  startup restore, fallback first/primary if disconnected.
+- Verified: npm check 56/56, cargo fmt clean, screenshots
+  panel-about/wide-ramadan/panel-ur/wide-tracking/panel-tracking.
+  Rust compile/clippy, shortcuts, updater, dialog, monitor move:
+  CI + Ahmed PC gated (no GTK in VM).

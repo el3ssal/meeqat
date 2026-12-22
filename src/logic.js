@@ -257,6 +257,69 @@
     return out;
   }
 
+  // Hijri month (1-12) via Intl islamic calendar, ±adjust days.
+  function hijriMonth(date, adjust) {
+    try {
+      var d = new Date(date.getFullYear(), date.getMonth(),
+        date.getDate() + (adjust || 0), 12);
+      var parts = new Intl.DateTimeFormat('en-u-ca-islamic', { month: 'numeric' })
+        .formatToParts(d);
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].type === 'month') return Number(parts[i].value);
+      }
+    } catch (e) { /* fall through */ }
+    return null;
+  }
+  // Ramadan active? mode auto|on|off; auto = Hijri month 9.
+  function isRamadan(date, mode, hijriAdjust) {
+    if (mode === 'on') return true;
+    if (mode === 'off') return false;
+    return hijriMonth(date, hijriAdjust) === 9;
+  }
+  // Ramadan countdown target: before Maghrib -> iftar (Maghrib today);
+  // after Maghrib -> suhoor end (Fajr tomorrow); before Fajr -> Fajr today.
+  function ramadanState(days, now) {
+    if (!days) return null;
+    var today = days[dateKey(now)];
+    if (!dayIsValid(today)) return null;
+    var nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    var maghribSec = parseTimeToMinutes(today.maghrib) * 60;
+    var fajrSec = parseTimeToMinutes(today.fajr) * 60;
+    if (nowSec < fajrSec) {
+      return { kind: 'suhoor', secondsLeft: fajrSec - nowSec, time24: today.fajr };
+    }
+    if (nowSec < maghribSec) {
+      return { kind: 'iftar', secondsLeft: maghribSec - nowSec, time24: today.maghrib };
+    }
+    var tomorrow = days[dateKey(addDays(now, 1))];
+    if (!tomorrow || parseTimeToMinutes(tomorrow.fajr) === null) return null;
+    return { kind: 'suhoor',
+      secondsLeft: (86400 - nowSec) + parseTimeToMinutes(tomorrow.fajr) * 60,
+      time24: tomorrow.fajr };
+  }
+
+  // Prayer self-tracking stats. data: {'YYYY-MM-DD':{fajr:bool,...}}
+  // Calm numbers only: today count, streak of full days (today counts
+  // once complete, otherwise streak ends yesterday), 7/30-day %.
+  function trackingStats(data, today) {
+    data = data || {};
+    function countDay(dk) {
+      var d = data[dk] || {};
+      return PRAYERS.filter(function (k) { return d[k] === true; }).length;
+    }
+    var todayKey = dateKey(today);
+    var streak = 0;
+    var cursor = countDay(todayKey) === 5 ? today : addDays(today, -1);
+    while (countDay(dateKey(cursor)) === 5) { streak++; cursor = addDays(cursor, -1); }
+    function pct(days) {
+      var done = 0;
+      for (var i = 0; i < days; i++) done += countDay(dateKey(addDays(today, -i)));
+      return Math.round(done / (days * 5) * 100);
+    }
+    return { today: countDay(todayKey), streak: streak,
+      last7: pct(7), last30: pct(30) };
+  }
+
   var api = {
     PRAYERS: PRAYERS, NAMES_AR: NAMES_AR,
     FALLBACK_TODAY: FALLBACK_TODAY, FALLBACK_TOMORROW_FAJR: FALLBACK_TOMORROW_FAJR,
@@ -267,7 +330,9 @@
     computeState: computeState, fallbackDays: fallbackDays, zonedNow: zonedNow,
     reminderDue: reminderDue, prayerDue: prayerDue, adhanKind: adhanKind,
     tzOffsetMinutes: tzOffsetMinutes, dstShiftMinutes: dstShiftMinutes,
-    shiftDays: shiftDays, applyOffsets: applyOffsets
+    shiftDays: shiftDays, applyOffsets: applyOffsets,
+    hijriMonth: hijriMonth, isRamadan: isRamadan, ramadanState: ramadanState,
+    trackingStats: trackingStats
   };
   global.PrayerLogic = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

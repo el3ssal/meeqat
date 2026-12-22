@@ -1,7 +1,8 @@
 # Meeqat — ميقات
 
 A calm prayer-times widget that lives on your desktop (Windows, macOS & Linux).
-Frameless, deep navy, Arabic/English interface, one job: show today's prayer times
+Frameless, deep navy, interface in Arabic, English, Urdu, Indonesian,
+Turkish and French, one job: show today's prayer times
 and a live `HH:MM:SS` countdown to the next prayer.
 
 ![Meeqat](verification/wide.png)
@@ -45,9 +46,12 @@ and a live `HH:MM:SS` countdown to the next prayer.
 - **Location** — defaults to Benha, Egypt on first run. Change it from the
   pin button: use your current location, or search by city + country.
   No preset-city list.
-- **Offline-friendly** — when online, Meeqat downloads the current and next
-  month of prayer times and caches them locally, so it keeps working fully
-  offline for the upcoming days.
+- **Local astronomical calculation** — prayer times are computed on-device
+  (solar-position equations in `src/calc.js`, all panel calculation
+  methods, Asr school, high-latitude rules: angle-based / one-seventh /
+  middle-of-night), so Meeqat works for any place and date with no
+  internet at all. When online it also syncs with the Aladhan API as
+  verification/refresh and caches coordinates + times locally.
 - **Calculation methods worldwide** — auto-selected by your location's
   country (Egypt → Egyptian General Authority `method=5`, Saudi Arabia →
   Umm Al-Qura, North America → ISNA, Turkey → Diyanet, Indonesia →
@@ -56,8 +60,29 @@ and a live `HH:MM:SS` countdown to the next prayer.
   (Egypt) school and can be switched to Hanafi; changing method or
   school refetches times (needs internet once) and never shows
   wrong-method times offline.
-- **Arabic / English interface** — full UI in both languages (Arabic
-  default), including panel, menus and notifications.
+- **Six interface languages** — Arabic (default), English, Urdu,
+  Indonesian, Turkish and French, including panel, menus and
+  notifications; Urdu/Arabic are RTL.
+- **Ramadan mode** — auto-detected from the Hijri month (or forced
+  on/off in the panel): the header counts down to iftar (Maghrib) and
+  suhoor end (Fajr), with an optional reminder 15 minutes before iftar.
+- **Global shortcuts** — Ctrl+Alt+M show/hide, Ctrl+Alt+S stop adhan
+  (editable in the panel; registration conflicts are shown there).
+- **Settings backup** — export/import a versioned JSON file from the
+  panel (includes prayer tracking). Local only.
+- **Prayer tracking (optional, off by default)** — «صليت في وقتها؟»
+  per-prayer checks for today, with today count, streak and 7/30-day
+  percentages. Stored locally only, resettable, no account or cloud.
+- **Multi-monitor** — pin the widget to a chosen monitor in the panel;
+  the choice is remembered and restored, with primary fallback if that
+  monitor is disconnected.
+- **About + updates** — version, update check, releases, support and
+  license in the panel. Updates are signed and install in place (same
+  folder, never a second program); Meeqat only notifies — installing
+  always takes your click.
+- **Redistribution welcome** — Meeqat is free and open source (MIT).
+  Anyone may publish it on stores/platforms (e.g. Microsoft Store);
+  the maintainer has no store accounts. Keep author + license.
 - **Manual minute offsets** per prayer (-30..+30) to match your local
   mosque, applied to display, countdown, reminder and adhan.
 - **Hijri date** shown quietly under the times, with a ±1 day
@@ -82,8 +107,9 @@ and a live `HH:MM:SS` countdown to the next prayer.
 
 ## Data & privacy
 
-Prayer times come from the [Aladhan API](https://aladhan.com/prayer-times-api)
-over HTTPS, fetched only by the Rust core; the frontend itself has no
+Prayer times are calculated locally on-device. When online, the Rust
+core also syncs with the [Aladhan API](https://aladhan.com/prayer-times-api)
+over HTTPS for verification/refresh; the frontend itself has no
 network access beyond Tauri IPC to that core. Cache and settings live in the OS app-data directory.
 No accounts, no telemetry. If you use "current location", your coordinates
 are sent to the Aladhan API to fetch times and stored in the local cache.

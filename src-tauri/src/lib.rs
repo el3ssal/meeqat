@@ -1,7 +1,7 @@
 mod aladhan;
 mod cache;
 
-use cache::{AdhanPrayers, Cache, Location, Offsets, Settings, Store};
+use cache::{AdhanPrayers, Cache, Location, Offsets, Settings, Store, TrackingDay};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -11,7 +11,11 @@ use tauri::{
     Emitter, Manager, PhysicalPosition, Position, State, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt as _;
+use tauri_plugin_opener::OpenerExt as _;
+use tauri_plugin_updater::UpdaterExt as _;
 
 struct AppState {
     store: Store,
@@ -35,10 +39,44 @@ struct AppState {
     toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     stop_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
 /// Tray/notification labels per UI language.
 fn labels(lang: &str) -> [&'static str; 5] {
+    match lang {
+        "ur" => [
+            "ویجٹ دکھائیں/چھپائیں",
+            "سسٹم کے ساتھ شروع کریں",
+            "ٹرے آئیکن دکھائیں",
+            "اذان روکیں",
+            "بند کریں",
+        ],
+        "id" => [
+            "Tampilkan/sembunyikan widget",
+            "Mulai dengan sistem",
+            "Tampilkan ikon tray",
+            "Hentikan adzan",
+            "Keluar",
+        ],
+        "tr" => [
+            "Widgeti göster/gizle",
+            "Sistemle başlat",
+            "Tepsi simgesini göster",
+            "Ezanı durdur",
+            "Çıkış",
+        ],
+        "fr" => [
+            "Afficher/masquer le widget",
+            "Démarrer avec le système",
+            "Afficher l'icône système",
+            "Arrêter l'adhan",
+            "Quitter",
+        ],
+        _ => labels_ar_en(lang),
+    }
+}
+fn labels_ar_en(lang: &str) -> [&'static str; 5] {
     if lang == "en" {
         [
             "Show/hide widget",
@@ -110,6 +148,17 @@ struct ShellState {
     muezzin: String,
     theme: String,
     font_scale: f64,
+    ramadan_mode: String,
+    ramadan_reminder: bool,
+    high_lat_rule: String,
+    shortcut_toggle: String,
+    shortcut_stop: String,
+    shortcut_error: Option<String>,
+    update_auto_check: bool,
+    version: String,
+    tracking_enabled: bool,
+    tracking: std::collections::BTreeMap<String, TrackingDay>,
+    monitor_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -120,6 +169,9 @@ struct StatePayload {
     scale: f64,
     /// "cache" | "live" | "fallback" (frontend uses embedded Benha fallback)
     source: String,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    method: u32,
 }
 
 fn default_location() -> Location {
@@ -206,6 +258,9 @@ fn payload(cache: &Cache, settings: &Settings, source: &str) -> StatePayload {
         timezone: cache.timezone.clone(),
         scale: settings.scale,
         source: source.into(),
+        latitude: cache.latitude,
+        longitude: cache.longitude,
+        method: cache.method,
     }
 }
 
@@ -280,6 +335,9 @@ async fn load_state(
             timezone: cached.timezone.clone(),
             scale: settings.scale,
             source: "fallback".into(),
+            latitude: cached.latitude,
+            longitude: cached.longitude,
+            method: cached.method,
         });
     }
     // First run: default Benha, silently.
@@ -299,6 +357,9 @@ async fn load_state(
             timezone: "Africa/Cairo".into(),
             scale: settings.scale,
             source: "fallback".into(),
+            latitude: Some(30.4668),
+            longitude: Some(31.1848),
+            method: effective_method(&settings, &default_location(), None, None),
         }),
     }
 }
@@ -386,6 +447,17 @@ fn shell_state(app: &tauri::AppHandle) -> ShellState {
         muezzin: settings.muezzin,
         theme: settings.theme,
         font_scale: settings.font_scale,
+        ramadan_mode: settings.ramadan_mode,
+        ramadan_reminder: settings.ramadan_reminder,
+        high_lat_rule: settings.high_lat_rule,
+        shortcut_toggle: settings.shortcut_toggle,
+        shortcut_stop: settings.shortcut_stop,
+        shortcut_error: settings.shortcut_error,
+        update_auto_check: settings.update_auto_check,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        tracking_enabled: settings.tracking_enabled,
+        tracking: settings.tracking,
+        monitor_name: settings.monitor_name,
     }
 }
 
@@ -563,18 +635,21 @@ fn prayer_name_ar(prayer: &str) -> Option<&'static str> {
 }
 
 fn prayer_name(prayer: &str, lang: &str) -> Option<&'static str> {
-    Some(match (prayer, lang == "en") {
-        ("fajr", false) => "الفجر",
-        ("fajr", true) => "Fajr",
-        ("dhuhr", false) => "الظهر",
-        ("dhuhr", true) => "Dhuhr",
-        ("asr", false) => "العصر",
-        ("asr", true) => "Asr",
-        ("maghrib", false) => "المغرب",
-        ("maghrib", true) => "Maghrib",
-        ("isha", false) => "العشاء",
-        ("isha", true) => "Isha",
+    let idx = match prayer {
+        "fajr" => 0,
+        "dhuhr" => 1,
+        "asr" => 2,
+        "maghrib" => 3,
+        "isha" => 4,
         _ => return None,
+    };
+    Some(match lang {
+        "en" => ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"][idx],
+        "ur" => ["فجر", "ظہر", "عصر", "مغرب", "عشاء"][idx],
+        "id" => ["Subuh", "Zuhur", "Asar", "Magrib", "Isya"][idx],
+        "tr" => ["İmsak", "Öğle", "İkindi", "Akşam", "Yatsı"][idx],
+        "fr" => ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"][idx],
+        _ => ["الفجر", "الظهر", "العصر", "المغرب", "العشاء"][idx],
     })
 }
 
@@ -796,7 +871,7 @@ fn set_ui_settings(
     theme: String,
     font_scale: f64,
 ) -> Result<ShellState, String> {
-    if language != "ar" && language != "en" {
+    if !cache::LANGUAGES.contains(&language.as_str()) {
         return Err("invalid_language".into());
     }
     if theme != "dark" && theme != "light" {
@@ -816,6 +891,317 @@ fn set_ui_settings(
         .inspect_err(|e| log_save_failure("settings", e))?;
     relabel_tray(&app, &language);
     Ok(shell_state(&app))
+}
+
+/// Feature settings: Ramadan mode/reminder, high-latitude rule,
+/// global shortcuts, update auto-check. Shortcut (re)registration
+/// failure is persisted + returned in shell state (panel), never silent.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn set_feature_settings(
+    app: tauri::AppHandle,
+    ramadan_mode: String,
+    ramadan_reminder: bool,
+    high_lat_rule: String,
+    shortcut_toggle: String,
+    shortcut_stop: String,
+    update_auto_check: bool,
+) -> Result<ShellState, String> {
+    if !["auto", "on", "off"].contains(&ramadan_mode.as_str())
+        || !["angle", "seventh", "middle"].contains(&high_lat_rule.as_str())
+    {
+        return Err("invalid_feature_settings".into());
+    }
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| {
+            s.ramadan_mode = ramadan_mode;
+            s.ramadan_reminder = ramadan_reminder;
+            s.high_lat_rule = high_lat_rule;
+            s.shortcut_toggle = shortcut_toggle;
+            s.shortcut_stop = shortcut_stop;
+            s.update_auto_check = update_auto_check;
+        })
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    register_shortcuts(&app);
+    Ok(shell_state(&app))
+}
+
+fn register_shortcuts(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let settings = state.store.load_settings();
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let mut errors = Vec::new();
+    for accel in [&settings.shortcut_toggle, &settings.shortcut_stop] {
+        match accel.parse::<Shortcut>() {
+            Ok(shortcut) => {
+                if let Err(e) = gs.register(shortcut) {
+                    errors.push(format!("{accel}: {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("{accel}: {e}")),
+        }
+    }
+    let error = if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join("; "))
+    };
+    if error != settings.shortcut_error {
+        if let Err(e) = state.store.update_settings(|s| s.shortcut_error = error) {
+            log_save_failure("settings", &e);
+        }
+    }
+}
+
+/// Export settings backup JSON via save dialog (least privilege:
+/// dialog + std fs in Rust, no fs capability for the frontend).
+#[tauri::command]
+fn export_settings(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let json = cache::make_backup(&state.store.load_settings());
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_file_name("meeqat-settings.json")
+        .add_filter("JSON", &["json"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Import settings backup: validated envelope, then applied through
+/// the same clean() path as normal settings. Autostart/tray are
+/// re-applied to the OS so imported preferences take effect.
+#[tauri::command]
+fn import_settings(app: tauri::AppHandle) -> Result<Option<ShellState>, String> {
+    let Some(path) = app
+        .dialog()
+        .file()
+        .add_filter("JSON", &["json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    let raw = std::fs::read_to_string(path).map_err(|_| "invalid_backup".to_string())?;
+    if raw.len() > 200_000 {
+        return Err("invalid_backup".into());
+    }
+    let imported = cache::parse_backup(&raw)?;
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| {
+            let registered = s.autostart_registered;
+            *s = imported.clone();
+            s.autostart_registered = registered;
+            s.autostart_error = None;
+            s.tray_error = None;
+        })
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    apply_autostart(&app, imported.autostart);
+    apply_tray_visible(&app, imported.tray_visible);
+    register_shortcuts(&app);
+    relabel_tray(&app, &imported.language);
+    Ok(Some(shell_state(&app)))
+}
+
+/// Open an allowlisted external link (About page). Anything else refused.
+#[tauri::command]
+fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    const ALLOWED: &[&str] = &[
+        "https://github.com/el3ssal/meeqat",
+        "https://github.com/el3ssal/meeqat/releases",
+        "https://ko-fi.com/el3ssal",
+    ];
+    if !ALLOWED.contains(&url.as_str()) {
+        return Err("url_not_allowed".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+/// Check GitHub Releases latest.json. Notify-only: nothing downloads
+/// or installs until install_update is called from Ahmed's click.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    match update {
+        Some(u) => {
+            let info = UpdateInfo {
+                version: u.version.clone(),
+                notes: u.body.clone(),
+            };
+            let state = app.state::<AppState>();
+            *state
+                .pending_update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(u);
+            Ok(Some(info))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Download + install the pending signed update in place (same
+/// product name/identifier + NSIS currentUser: replaces the same
+/// install folder, never a second program), then relaunch.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let update = {
+        let state = app.state::<AppState>();
+        state
+            .pending_update
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+    }
+    .ok_or("no_pending_update")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+/// Prayer self-tracking: opt-in toggle + today's checks + reset.
+/// Stored locally in settings.json (thus in backups); no cloud.
+#[tauri::command]
+fn set_tracking(
+    app: tauri::AppHandle,
+    enabled: bool,
+    date_key: Option<String>,
+    day: Option<TrackingDay>,
+    reset: bool,
+) -> Result<ShellState, String> {
+    if let Some(dk) = &date_key {
+        if !cache::valid_date_key(dk) {
+            return Err("invalid_date".into());
+        }
+    }
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| {
+            s.tracking_enabled = enabled;
+            if reset {
+                s.tracking.clear();
+            }
+            if let (Some(dk), Some(day)) = (&date_key, day) {
+                s.tracking.insert(dk.clone(), day);
+            }
+        })
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    Ok(shell_state(&app))
+}
+
+#[derive(Serialize)]
+struct MonitorInfo {
+    name: String,
+    primary: bool,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+fn list_monitors(app: tauri::AppHandle) -> Vec<MonitorInfo> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Vec::new();
+    };
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().cloned());
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| MonitorInfo {
+            name: m.name().cloned().unwrap_or_default(),
+            primary: primary.as_deref() == m.name().map(|n| n.as_str()),
+            width: m.size().width,
+            height: m.size().height,
+        })
+        .collect()
+}
+
+/// Pin widget to a monitor by name (None = automatic). Moves the
+/// window onto that monitor, clamped inside it; remembered across
+/// restarts, primary fallback if disconnected (setup restore).
+#[tauri::command]
+fn set_monitor(app: tauri::AppHandle, name: Option<String>) -> Result<ShellState, String> {
+    let state = app.state::<AppState>();
+    state
+        .store
+        .update_settings(|s| s.monitor_name = name.clone())
+        .inspect_err(|e| log_save_failure("settings", e))?;
+    if let Some(name) = &name {
+        move_to_monitor(&app, name);
+    }
+    Ok(shell_state(&app))
+}
+
+fn move_to_monitor(app: &tauri::AppHandle, name: &str) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let monitors = window.available_monitors().unwrap_or_default();
+    let Some(monitor) = monitors
+        .iter()
+        .find(|m| m.name().map(|n| n.as_str()) == Some(name))
+        .or_else(|| monitors.first())
+    else {
+        return false;
+    };
+    let mpos = monitor.position();
+    let msize = monitor.size();
+    let wsize = window
+        .outer_size()
+        .unwrap_or(tauri::PhysicalSize::new(880, 494));
+    let pos = window
+        .outer_position()
+        .unwrap_or(tauri::PhysicalPosition::new(mpos.x, mpos.y));
+    let x = pos.x.clamp(
+        mpos.x,
+        mpos.x + (msize.width as i32 - wsize.width as i32).max(0),
+    );
+    let y = pos.y.clamp(
+        mpos.y,
+        mpos.y + (msize.height as i32 - wsize.height as i32).max(0),
+    );
+    // If currently on another monitor, land at same relative offset.
+    let on_target = pos.x >= mpos.x
+        && pos.x < mpos.x + msize.width as i32
+        && pos.y >= mpos.y
+        && pos.y < mpos.y + msize.height as i32;
+    let (x, y) = if on_target {
+        (x, y)
+    } else {
+        (mpos.x + 40, mpos.y + 40)
+    };
+    window
+        .set_position(Position::Physical(PhysicalPosition::new(x, y)))
+        .is_ok()
 }
 
 fn show_window(app: &tauri::AppHandle) {
@@ -877,6 +1263,23 @@ pub fn run() {
         // Rust-side only: frontend calls our own commands, so no
         // notification capability permissions are granted.
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state != ShortcutState::Pressed { return; }
+                    let settings = app.state::<AppState>().store.load_settings();
+                    if settings.shortcut_toggle.parse::<Shortcut>().ok().as_ref() == Some(shortcut) {
+                        toggle_window(app);
+                    } else if settings.shortcut_stop.parse::<Shortcut>().ok().as_ref() == Some(shortcut) {
+                        let _ = app.emit("stop-adhan", ());
+                    }
+                })
+                .build(),
+        )
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("Meeqat")
@@ -905,6 +1308,7 @@ pub fn run() {
                 toggle_item: Mutex::new(None),
                 stop_item: Mutex::new(None),
                 quit_item: Mutex::new(None),
+                pending_update: Mutex::new(None),
             });
             let handle = app.handle().clone();
             let settings = handle.state::<AppState>().store.load_settings();
@@ -1108,6 +1512,10 @@ pub fn run() {
             // Tray visibility preference (default visible). Failure is
             // recorded in settings and shown in the location panel.
             apply_tray_visible(&handle, settings.tray_visible);
+            register_shortcuts(&handle);
+            if let Some(name) = &settings.monitor_name {
+                move_to_monitor(&handle, name);
+            }
             sync_tray_checks(&handle);
             Ok(())
         })
@@ -1139,6 +1547,15 @@ pub fn run() {
             set_asr_school,
             set_calc_method,
             set_ui_settings,
+            set_feature_settings,
+            export_settings,
+            import_settings,
+            open_external,
+            check_update,
+            install_update,
+            set_tracking,
+            list_monitors,
+            set_monitor,
             hide_widget,
             quit_widget
         ])

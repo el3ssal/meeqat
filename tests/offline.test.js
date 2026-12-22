@@ -12,7 +12,17 @@ const L = require('../src/logic.js');
 test('frontend code contains no network calls', () => {
   for (const f of ['app.js', 'logic.js', 'settings.js', 'index.html']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-    assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|https?:\/\//.test(src), f);
+    assert.ok(!/fetch\(|XMLHttpRequest|WebSocket/.test(src), f);
+    // Only allowlisted About-page link targets may appear as URLs;
+    // they open via Rust opener, never fetched by the frontend.
+    const urls = src.match(/https?:\/\/[^'") ]+/g) || [];
+    for (const u of urls) {
+      assert.ok([
+        'https://github.com/el3ssal/meeqat/releases',
+        'https://github.com/el3ssal/meeqat',
+        'https://ko-fi.com/el3ssal'
+      ].includes(u), f + ' ' + u);
+    }
   }
 });
 

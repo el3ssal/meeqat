@@ -57,18 +57,47 @@
       // default (Ahmed); dark theme = prototype exact.
       calc_method: typeof s.calc_method === 'number' && isFinite(s.calc_method)
         ? s.calc_method : null,
-      language: s.language === 'en' ? 'en' : 'ar',
+      language: ['ar','en','ur','id','tr','fr'].indexOf(s.language) >= 0 ? s.language : 'ar',
       offsets: normalizeOffsets(s.offsets),
       hijri_adjust: s.hijri_adjust === 1 || s.hijri_adjust === -1
         ? s.hijri_adjust : 0,
       muezzin: typeof s.muezzin === 'string' && s.muezzin ? s.muezzin : 'default',
       theme: s.theme === 'light' ? 'light' : 'dark',
       font_scale: typeof s.font_scale === 'number' && isFinite(s.font_scale)
-        ? Math.min(1.3, Math.max(0.85, s.font_scale)) : 1
+        ? Math.min(1.3, Math.max(0.85, s.font_scale)) : 1,
+      ramadan_mode: s.ramadan_mode === 'on' || s.ramadan_mode === 'off' ? s.ramadan_mode : 'auto',
+      ramadan_reminder: s.ramadan_reminder === true,
+      high_lat_rule: s.high_lat_rule === 'seventh' || s.high_lat_rule === 'middle'
+        ? s.high_lat_rule : 'angle',
+      shortcut_toggle: typeof s.shortcut_toggle === 'string' && s.shortcut_toggle
+        ? s.shortcut_toggle : 'Ctrl+Alt+M',
+      shortcut_stop: typeof s.shortcut_stop === 'string' && s.shortcut_stop
+        ? s.shortcut_stop : 'Ctrl+Alt+S',
+      shortcut_error: typeof s.shortcut_error === 'string' && s.shortcut_error
+        ? s.shortcut_error : null,
+      update_auto_check: s.update_auto_check !== false,
+      version: typeof s.version === 'string' ? s.version : null,
+      tracking_enabled: s.tracking_enabled === true,
+      tracking: (s.tracking && typeof s.tracking === 'object') ? s.tracking : {},
+      monitor_name: typeof s.monitor_name === 'string' && s.monitor_name
+        ? s.monitor_name : null
     };
   }
 
-  var api = { normalizeSettings: normalizeSettings };
+  // Backup envelope (mirror of cache.rs parse_backup/make_backup).
+  function makeBackup(settings) {
+    return JSON.stringify({ app: 'meeqat', version: 1, settings: settings });
+  }
+  function parseBackup(raw) {
+    var v;
+    try { v = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return null; }
+    if (!v || v.app !== 'meeqat' || v.version !== 1
+        || !v.settings || typeof v.settings !== 'object') return null;
+    return normalizeSettings(v.settings);
+  }
+
+  var api = { normalizeSettings: normalizeSettings,
+    makeBackup: makeBackup, parseBackup: parseBackup };
   global.MeeqatSettings = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

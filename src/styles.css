@@ -237,3 +237,9 @@ html, body {
 html[dir="ltr"] .affordances { right: auto; left: calc(16 * var(--u)); }
 html[dir="ltr"] .grip { left: auto; right: 0; border-bottom-left-radius: 0; border-bottom-right-radius: calc(30 * var(--u)); transform: scaleX(-1); }
 .panel-row select { max-width: 62%; }
+
+.panel-about{font-size:calc(13*var(--u));line-height:1.7;opacity:.85;margin:6px 0}
+
+.tracking-row{position:absolute;bottom:calc(32*var(--u));left:50%;transform:translateX(-50%);display:flex;justify-content:center;gap:14px;font-size:calc(13*var(--u));opacity:.9;white-space:nowrap}
+.tracking-row button{background:none;border:0;color:inherit;cursor:pointer;font:inherit;padding:2px 4px}
+.tracking-row .done{color:#7fd08c}

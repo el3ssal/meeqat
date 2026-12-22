@@ -79,6 +79,12 @@ pub struct Cache {
     /// IANA timezone of the location (prayer times are location-local).
     #[serde(default)]
     pub timezone: String,
+    /// Coordinates for the local astronomical engine (API meta for
+    /// city search, the geolocation fix for coords, Benha default).
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
     pub fetched_at_unix: i64,
     /// "YYYY-MM-DD" -> times (24h "HH:MM")
     pub days: BTreeMap<String, DayTimes>,
@@ -177,6 +183,51 @@ pub struct Settings {
     /// Font-size multiplier 0.85..=1.3, independent of window scale.
     #[serde(default = "default_scale")]
     pub font_scale: f64,
+    /// Ramadan mode: "auto" (Hijri month 9) | "on" | "off".
+    #[serde(default = "default_ramadan_mode")]
+    pub ramadan_mode: String,
+    /// Optional pre-Maghrib (iftar) reminder in Ramadan. Default OFF.
+    #[serde(default)]
+    pub ramadan_reminder: bool,
+    /// High-latitude rule: "angle" (default) | "seventh" | "middle".
+    #[serde(default = "default_high_lat")]
+    pub high_lat_rule: String,
+    /// Global shortcuts (accelerator strings).
+    #[serde(default = "default_shortcut_toggle")]
+    pub shortcut_toggle: String,
+    #[serde(default = "default_shortcut_stop")]
+    pub shortcut_stop: String,
+    /// Last shortcut registration failure, surfaced in panel.
+    #[serde(default)]
+    pub shortcut_error: Option<String>,
+    /// Auto-check for updates (notify only, never silent install).
+    #[serde(default = "default_true")]
+    pub update_auto_check: bool,
+    /// Prayer self-tracking (opt-in, default OFF, local only).
+    #[serde(default)]
+    pub tracking_enabled: bool,
+    /// "YYYY-MM-DD" -> per-prayer prayed-on-time checks. Included in
+    /// settings backup automatically (it lives in settings.json).
+    #[serde(default)]
+    pub tracking: std::collections::BTreeMap<String, TrackingDay>,
+    /// Chosen monitor name; None = automatic/current.
+    #[serde(default)]
+    pub monitor_name: Option<String>,
+}
+
+/// One day of self-tracking checks (all default false).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct TrackingDay {
+    #[serde(default)]
+    pub fajr: bool,
+    #[serde(default)]
+    pub dhuhr: bool,
+    #[serde(default)]
+    pub asr: bool,
+    #[serde(default)]
+    pub maghrib: bool,
+    #[serde(default)]
+    pub isha: bool,
 }
 
 /// Manual minute offsets per prayer (sunrise included), clamped
@@ -252,6 +303,19 @@ fn default_muezzin() -> String {
 fn default_theme() -> String {
     "dark".to_string()
 }
+fn default_ramadan_mode() -> String {
+    "auto".to_string()
+}
+fn default_high_lat() -> String {
+    "angle".to_string()
+}
+fn default_shortcut_toggle() -> String {
+    "Ctrl+Alt+M".to_string()
+}
+fn default_shortcut_stop() -> String {
+    "Ctrl+Alt+S".to_string()
+}
+pub const LANGUAGES: &[&str] = &["ar", "en", "ur", "id", "tr", "fr"];
 
 /// Aladhan method ids verified against api.aladhan.com/v1/methods
 /// (22 Dec 2026). 99 (custom) intentionally excluded.
@@ -380,6 +444,16 @@ impl Default for Settings {
             muezzin: default_muezzin(),
             theme: default_theme(),
             font_scale: 1.0,
+            ramadan_mode: default_ramadan_mode(),
+            ramadan_reminder: false,
+            high_lat_rule: default_high_lat(),
+            shortcut_toggle: default_shortcut_toggle(),
+            shortcut_stop: default_shortcut_stop(),
+            shortcut_error: None,
+            update_auto_check: true,
+            tracking_enabled: false,
+            tracking: std::collections::BTreeMap::new(),
+            monitor_name: None,
         }
     }
 }
@@ -418,9 +492,26 @@ impl Settings {
         if self.calc_method.is_some_and(|m| !valid_method(m)) {
             self.calc_method = None;
         }
-        if self.language != "en" {
+        if !LANGUAGES.contains(&self.language.as_str()) {
             self.language = default_language();
         }
+        if self.ramadan_mode != "on" && self.ramadan_mode != "off" {
+            self.ramadan_mode = default_ramadan_mode();
+        }
+        if self.high_lat_rule != "seventh" && self.high_lat_rule != "middle" {
+            self.high_lat_rule = default_high_lat();
+        }
+        if self.shortcut_toggle.trim().is_empty() || self.shortcut_toggle.len() > 64 {
+            self.shortcut_toggle = default_shortcut_toggle();
+        }
+        if self.shortcut_stop.trim().is_empty() || self.shortcut_stop.len() > 64 {
+            self.shortcut_stop = default_shortcut_stop();
+        }
+        self.shortcut_error = self
+            .shortcut_error
+            .take()
+            .map(|e| e.chars().take(300).collect::<String>())
+            .filter(|e| !e.trim().is_empty());
         for v in [
             &mut self.offsets.fajr,
             &mut self.offsets.sunrise,
@@ -507,8 +598,41 @@ pub fn parse_settings(raw: &str) -> Settings {
             .and_then(|v| v.as_f64())
             .filter(|v| v.is_finite())
             .unwrap_or(1.0),
+        ramadan_mode: string("ramadan_mode").unwrap_or_else(default_ramadan_mode),
+        ramadan_reminder: matches!(get("ramadan_reminder"), Some(serde_json::Value::Bool(true))),
+        high_lat_rule: string("high_lat_rule").unwrap_or_else(default_high_lat),
+        shortcut_toggle: string("shortcut_toggle").unwrap_or_else(default_shortcut_toggle),
+        shortcut_stop: string("shortcut_stop").unwrap_or_else(default_shortcut_stop),
+        shortcut_error: string("shortcut_error"),
+        update_auto_check: not_false("update_auto_check"),
+        tracking_enabled: matches!(get("tracking_enabled"), Some(serde_json::Value::Bool(true))),
+        tracking: get("tracking")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        monitor_name: string("monitor_name"),
     }
     .clean()
+}
+
+/// Settings backup envelope validation (export/import). Versioned;
+/// unknown fields ignored by parse_settings, wrong app/version rejected.
+pub fn parse_backup(raw: &str) -> Result<Settings, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| "invalid_backup")?;
+    if value.get("app").and_then(|v| v.as_str()) != Some("meeqat") {
+        return Err("invalid_backup".into());
+    }
+    let version = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+    if version == 0 || version > 1 {
+        return Err("unsupported_backup_version".into());
+    }
+    let settings = value.get("settings").ok_or("invalid_backup")?;
+    if !settings.is_object() {
+        return Err("invalid_backup".into());
+    }
+    Ok(parse_settings(&settings.to_string()))
+}
+pub fn make_backup(settings: &Settings) -> String {
+    serde_json::json!({"app":"meeqat","version":1,"settings":settings}).to_string()
 }
 
 fn parse_offsets(raw: Option<&serde_json::Value>) -> Offsets {
