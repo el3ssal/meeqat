@@ -886,6 +886,8 @@ mod tests {
             school: 0,
             country: Some("Egypt".into()),
             timezone: "Africa/Cairo".into(),
+            latitude: Some(30.4668),
+            longitude: Some(31.1848),
             fetched_at_unix: 0,
             days: days.clone(),
         };
@@ -926,6 +928,8 @@ mod tests {
             school: 0,
             country: Some("Egypt".into()),
             timezone: String::new(),
+            latitude: None,
+            longitude: None,
             fetched_at_unix: 0,
             days,
         };
@@ -988,6 +992,8 @@ mod tests {
             school: 0,
             country: Some("Egypt".into()),
             timezone: "Africa/Cairo".into(),
+            latitude: Some(30.4668),
+            longitude: Some(31.1848),
             fetched_at_unix: 1,
             days,
         };

@@ -1078,11 +1078,12 @@ async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, Strin
 async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     let update = {
         let state = app.state::<AppState>();
-        state
+        let taken = state
             .pending_update
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .take()
+            .take();
+        taken
     }
     .ok_or("no_pending_update")?;
     update
