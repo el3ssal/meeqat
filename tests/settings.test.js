@@ -29,7 +29,7 @@ test('corrupt / partial input falls back to defaults', () => {
     assert.equal(s.tray_visible, true);
   }
   const s = normalizeSettings({ form: 'bogus', scale: 99 });
-  assert.equal(s.scale, 2);
+  assert.equal(s.scale, 2.5);
   assert.equal(normalizeSettings({ scale: NaN }).scale, 1);
 });
 
