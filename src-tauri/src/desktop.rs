@@ -747,10 +747,10 @@ mod style_logic {
             pub fn len(&self) -> usize {
                 self.jobs.len()
             }
-            #[cfg(test)]
-            pub fn is_empty(&self) -> bool {
-                self.jobs.is_empty()
-            }
+            // No cfg(test) is_empty twin: nothing called it,
+            // and style_logic only allows dead_code off
+            // Windows, so clippy -D warnings failed the
+            // Windows test target (Build #55).
 
             /// Mark the worker as running if it was not; returns
             /// true when the caller must spawn it.

@@ -6930,6 +6930,10 @@ fn export_write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Strin
         }
     }
     let path = resolved.as_path();
+    // Only the Unix directory fsync below reads this; on
+    // Windows the binding was unused and clippy -D warnings
+    // failed CI (Build #55).
+    #[cfg(unix)]
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
