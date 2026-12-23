@@ -733,9 +733,14 @@ function workflowShapeProblems(build, codeql) {
   if (!markerUp || markerUp.name !== 'Upload check pass marker' ||
       !markerUp.with ||
       markerUp.with.name !==
-        'check-passed-${{ matrix.platform }}') {
+        'check-passed-${{ matrix.platform }}' ||
+      markerUp.with['retention-days'] !== 14 ||
+      markerUp.with.overwrite !== true) {
     problems.push('check job must end by uploading the ' +
-      'per-platform check-passed marker');
+      'per-platform check-passed marker (retention 14, ' +
+      'overwrite true: a re-run must not die on the ' +
+      'immutable artifact, and the marker must outlive ' +
+      'a delayed build leg)');
   }
   const markerDown = build && build.jobs && build.jobs.build &&
     Array.isArray(build.jobs.build.steps) &&
@@ -991,6 +996,14 @@ test('workflow shape gate catches disabling equivalents (synthetic)', () => {
     ['check marker upload removed', (b) => {
       b.jobs.check.steps.pop();
     }, 'check-passed marker'],
+    ['check marker retention back to 1 day', (b) => {
+      const steps = b.jobs.check.steps;
+      steps[steps.length - 1].with['retention-days'] = 1;
+    }, 'check-passed marker'],
+    ['check marker overwrite removed', (b) => {
+      const steps = b.jobs.check.steps;
+      delete steps[steps.length - 1].with.overwrite;
+    }, 'check-passed marker'],
     ['publish skips sign', (b) => { b.jobs.publish.needs = 'build'; },
       'jobs.publish needs'],
     ['sign needs check not build', (b) => { b.jobs.sign.needs = 'check'; },
@@ -1191,6 +1204,7 @@ const TEST_INVENTORY = [
   'i18n.test.js',
   'logic.test.js',
   'offline.test.js',
+  'placeholder-city.test.js',
   'regression-2026-12-23-round2.test.js',
   'regression-2026-12-23-round3.test.js',
   'regression-2026-12-23.test.js',
@@ -1223,6 +1237,7 @@ const TEST_INVENTORY = [
   'round9-js.test.js',
   'selftest-ci.test.js',
   'settings.test.js',
+  'themes.test.js',
   'version.test.js'
 ];
 

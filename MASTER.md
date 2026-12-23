@@ -43,6 +43,54 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 > in favour of the separate settings window; test counts in dated
 > sections are as-of those batches.
 
+## Fix batch (23 Dec 2026 night, audit round + Ahmed device test)
+
+- Placeholder Aladhan coords (8.8888888/7.7777777) treated as
+  no-coordinates pair-level in every frontend path (normalize,
+  backup parse/export/summary, widget + settings apply) and
+  healed in Rust load/import: an old backup's poisoned saved
+  city imports as identity-only with a named summary note
+  instead of refusing the whole import; other corruption
+  still refuses. A proven coords identity at that exact
+  point stays legitimate.
+- Ordinary city identity is durable without coordinates
+  (`SavedLocation` lat/lng optional, identity-only city):
+  sync/confirm persist city+timezone+country, so cache
+  expiry/loss no longer reverts to Benha; times still come
+  from cache/sync, Benha identity supplies its known coords.
+- Windows frame/disappear root fixes: frame-repair gate
+  (stamped token required, frame bits ignored) makes the
+  frameless strip reachable in every state (pinned/hover/
+  drag/focus change) — thin title bar stripped on the 50 ms
+  interaction poll; hover thread no longer dies on frame
+  drift; desktop-layer loss (Refresh) re-pins on the next
+  poll with backoff instead of the 5 s watchdog; WorkerW
+  search outside PIN_LOCK, existing WorkerW first (no spawn
+  message on hover-leave); hover-unpinned z-order reasserted
+  above the icon layer; RedrawWindow rect shifted by the
+  virtual-screen origin; programmed moves invalidate the
+  vacated rect.
+- Visible failures: openSettings and stop-adhan failures
+  now show localized messages (6 languages).
+- AMOLED true-black theme + separate settings-window theme
+  (`settings_theme`, pre-split records migrate: old theme
+  becomes both), mirrored Rust/JS/backup/import summary,
+  6 languages. Dropdown rows are no longer labels: clicking
+  adjacent text does not open the select.
+- build.yml prepared locally (check-passed marker retention
+  1→14 days, `overwrite: true` on all 6 uploads; pinned
+  upload-artifact v4.6.2 supports it) with CI gates updated
+  in the same batch — workflow file itself still needs
+  Ahmed's Chrome; CI gates expect the new shape, so CI is
+  red on those gates until the workflow lands.
+- Verified locally: cargo test 249/249, clippy -D warnings
+  linux + windows-msvc + apple-darwin (stub C/rc only, Rust
+  checking real), fmt clean, --self-test 5/5 under Xvfb,
+  npm check (see push report for count). Windows behaviour
+  itself is Ahmed's device retest verdict. Not chased:
+  CI platform-core coverage, context menu under icons,
+  LSUIElement, Wayland (reported remaining).
+
 ## Stack & decisions
 
 - **Rust + Tauri 2** core, **vanilla HTML/CSS/JS** frontend (no framework,

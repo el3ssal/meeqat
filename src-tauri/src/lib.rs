@@ -905,6 +905,7 @@ struct ShellState {
     hijri_adjust: i32,
     muezzin: String,
     theme: String,
+    settings_theme: String,
     font_scale: f64,
     ramadan_mode: String,
     ramadan_reminder: bool,
@@ -3345,8 +3346,11 @@ fn saved_location_payload(
         } else {
             "local".into()
         },
-        latitude: Some(saved.latitude),
-        longitude: Some(saved.longitude),
+        // Identity-only city: no engine coordinates (times
+        // come from cache/sync); Benha identity supplies
+        // its known position via engine_coords.
+        latitude: saved.engine_coords().map(|c| c.0),
+        longitude: saved.engine_coords().map(|c| c.1),
         method: effective_method(
             settings,
             &saved.location,
@@ -3529,7 +3533,15 @@ fn saved_location_snapshot(state: &AppState, saved: &SavedLocation) -> Option<St
 /// unlocked read-then-save could). Ok(true) = confirmed (or
 /// already confirmed), Ok(false) = skipped (superseded, or a
 /// different newer place is saved), Err = the save itself
-/// failed and the caller must surface/retry it.
+/// failed and the caller must surface/retry it. With no
+/// saved place (legacy cache-only city, or the Benha
+/// default) the confirmed record is CREATED: that is what
+/// makes an ordinary city's identity durable instead of
+/// living only in the expiring cache. A background confirm
+/// landing during an import confirmation changes the
+/// settings fingerprint, so the import aborts with its
+/// named retryable error and succeeds on retry — never a
+/// silent overwrite.
 fn confirm_saved_location(
     state: &AppState,
     generation: u64,
@@ -3743,9 +3755,10 @@ enum SyncApply {
 
 /// Persist a fetched explicit location: saved choice FIRST
 /// (confirmed by Aladhan, replacing any provisional offline
-/// one; cleared when the cache carries no coordinates to
-/// confirm, instead of leaving a stale older place winning in
-/// load_state), then the times cache — both generation-guarded
+/// one; an ordinary city cache carries no coordinates, so
+/// the saved record is the durable identity-only city —
+/// never cleared back to the Benha default), then the
+/// times cache — both generation-guarded
 /// (round 4, simple item). A cache failure therefore never
 /// loses the choice; a saved-location failure applies nothing.
 #[cfg(test)]
@@ -4318,7 +4331,10 @@ fn shell_state_locked(app: &tauri::AppHandle) -> ShellState {
         offsets: settings.offsets,
         hijri_adjust: settings.hijri_adjust,
         muezzin: settings.muezzin,
-        theme: settings.theme,
+        theme: settings.theme.clone(),
+        settings_theme: settings
+            .settings_theme
+            .unwrap_or_else(|| settings.theme.clone()),
         font_scale: settings.font_scale,
         ramadan_mode: settings.ramadan_mode,
         ramadan_reminder: settings.ramadan_reminder,
@@ -5794,12 +5810,22 @@ fn prayer_dedupe_identity(settings: &Settings, cached: Option<&Cache>) -> String
         }
     }
     let raw = if let Some(saved) = &settings.saved_location {
+        // Same text shape as before coordinates became
+        // optional, so an existing place keeps its dedupe
+        // identity across the upgrade; identity-only city
+        // contributes empty coordinate fields.
         format!(
-            "{}|{}|{:.3}|{:.3}",
+            "{}|{}|{}|{}",
             place(&saved.location),
             saved.timezone.trim().to_lowercase(),
-            saved.latitude,
-            saved.longitude
+            saved
+                .latitude
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_default(),
+            saved
+                .longitude
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_default()
         )
     } else if let Some(cached) = cached {
         format!(
@@ -6598,12 +6624,14 @@ fn set_ui_settings(
     hijri_adjust: i32,
     muezzin: String,
     theme: String,
+    settings_theme: String,
     font_scale: f64,
 ) -> Result<ShellState, String> {
     if !cache::LANGUAGES.contains(&language.as_str()) {
         return Err("invalid_language".into());
     }
-    if theme != "dark" && theme != "light" {
+    if !cache::THEMES.contains(&theme.as_str()) || !cache::THEMES.contains(&settings_theme.as_str())
+    {
         return Err("invalid_theme".into());
     }
     ensure_not_importing(&app.state::<AppState>())?;
@@ -6614,6 +6642,7 @@ fn set_ui_settings(
         s.hijri_adjust = hijri_adjust;
         s.muezzin = muezzin;
         s.theme = theme;
+        s.settings_theme = Some(settings_theme);
         s.font_scale = font_scale;
     })
     .inspect_err(|e| log_save_failure("settings", e))?;
@@ -7142,7 +7171,13 @@ fn settings_text_matches_schema(text: &str) -> bool {
         && offsets_ok
         && is_int_in("hijri_adjust", -1, 1)
         && is_string("muezzin")
-        && is_string_in("theme", &["dark", "light"])
+        && is_string_in("theme", cache::THEMES)
+        && match obj.get("settings_theme") {
+            // Absent/null = pre-split record, migrated on
+            // load; present must be a real theme id.
+            None | Some(serde_json::Value::Null) => true,
+            Some(v) => v.as_str().is_some_and(|t| cache::THEMES.contains(&t)),
+        }
         && is_number_in("font_scale", 0.85, 1.3)
         && is_string_in("ramadan_mode", &["auto", "on", "off"])
         && is_bool("ramadan_reminder")
@@ -7657,7 +7692,7 @@ fn import_location_line(
     };
     let mut line = sanitize_import_text(&location.label());
     let coords = match (saved.filter(|saved| &saved.location == location), location) {
-        (Some(saved), _) => Some((saved.latitude, saved.longitude)),
+        (Some(saved), _) => saved.engine_coords(),
         (
             None,
             Location::Coords {
@@ -7693,11 +7728,29 @@ fn import_location_line(
 /// record, so the authoritative import value must refuse it
 /// instead of applying it offline as provisional; the same
 /// record flagged provisional (a device guess) imports fine.
+///
+/// ONE known shape is healed instead of refusing the whole
+/// import: an older backup whose saved CITY carries
+/// Aladhan's placeholder meta pair (8.8888888/7.7777777,
+/// saved by older builds on every city search). The fake
+/// pair drops to the identity-only shape (city + timezone
+/// kept, envelope identity unaffected) and the caller
+/// names it in the import summary — the second return
+/// value. Every other corruption in the same record still
+/// refuses whole: healing runs through the same
+/// `SavedLocation::new` validation as everything else.
+#[cfg(test)]
 fn validate_backup_saved_location(
     raw: Option<&serde_json::Value>,
 ) -> Result<Option<SavedLocation>, String> {
+    validate_backup_saved_location_noted(raw).map(|(saved, _)| saved)
+}
+
+fn validate_backup_saved_location_noted(
+    raw: Option<&serde_json::Value>,
+) -> Result<(Option<SavedLocation>, bool), String> {
     let Some(raw) = raw.filter(|v| !v.is_null()) else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let err = || "invalid_backup_saved_location".to_string();
     let obj = raw.as_object().ok_or_else(err)?;
@@ -7717,14 +7770,25 @@ fn validate_backup_saved_location(
         Some(serde_json::Value::Bool(b)) => *b,
         Some(_) => return Err(err()),
     };
-    let latitude = obj
-        .get("latitude")
-        .and_then(|v| v.as_f64())
-        .ok_or_else(err)?;
-    let longitude = obj
-        .get("longitude")
-        .and_then(|v| v.as_f64())
-        .ok_or_else(err)?;
+    // Coordinate pair: both numbers, or both absent/null
+    // (identity-only city). Wrong-typed or lone half is
+    // malformed, exactly as before.
+    let opt_coord = |key: &str| -> Result<Option<f64>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(v) => v.as_f64().map(Some).ok_or_else(err),
+        }
+    };
+    let (latitude, longitude, healed_placeholder) =
+        match (opt_coord("latitude")?, opt_coord("longitude")?) {
+            (Some(lat), Some(lng))
+                if matches!(location, Location::City { .. })
+                    && cache::is_placeholder_coords(lat, lng) =>
+            {
+                (None, None, true)
+            }
+            (lat, lng) => (lat, lng, false),
+        };
     SavedLocation::new(
         name,
         location,
@@ -7734,8 +7798,36 @@ fn validate_backup_saved_location(
         timezone_provisional,
         country,
     )
-    .map(Some)
+    .map(|saved| (Some(saved), healed_placeholder))
     .map_err(|_| err())
+}
+
+/// Import-summary note for a healed placeholder saved
+/// city (see validate_backup_saved_location_noted), in
+/// the UI language like the offline note.
+fn import_placeholder_note(lang: &str) -> &'static str {
+    match lang {
+        "ar" => "إحداثيات المدينة المحفوظة في النسخة كانت قيمًا وهمية من خدمة المواقيت، فاتحذفت وبقيت المدينة ومنطقتها الزمنية",
+        "ur" => "بیک اپ میں محفوظ شہر کے کوآرڈینیٹس سروس کی فرضی قدریں تھیں، اس لیے حذف کر دیے گئے؛ شہر اور اس کا ٹائم زون برقرار ہے",
+        "id" => "koordinat kota tersimpan di cadangan adalah nilai placeholder dari layanan jadwal, jadi dihapus; kota dan zona waktunya dipertahankan",
+        "tr" => "yedekte kayıtlı şehir koordinatları vakit servisinin yer tutucu değerleriydi, silindi; şehir ve saat dilimi korundu",
+        "fr" => "les coordonnées de la ville enregistrées dans la sauvegarde étaient des valeurs fictives du service des horaires : supprimées, la ville et son fuseau sont conservés",
+        _ => "the saved city coordinates in the backup were placeholder values from the times service, so they were dropped; the city and its timezone are kept",
+    }
+}
+
+/// Offline note for an identity-only city import: no
+/// coordinates apply locally, the identity does, and
+/// times arrive with the next successful sync.
+fn import_offline_identity_note(lang: &str) -> &'static str {
+    match lang {
+        "ar" => "أوفلاين: تُطبَّق هوية المدينة أعلاه والمواقيت تصل مع أول مزامنة ناجحة",
+        "ur" => "آف لائن: اوپر شہر کی شناخت لاگو ہوگی اور اوقات پہلی کامیاب ہم آہنگی کے ساتھ آئیں گے",
+        "id" => "offline: identitas kota di atas berlaku dan jadwal tiba pada sinkronisasi berhasil berikutnya",
+        "tr" => "çevrimdışı: yukarıdaki şehir kimliği uygulanır, vakitler bir sonraki başarılı eşitlemeyle gelir",
+        "fr" => "hors ligne : l'identité de la ville ci-dessus s'applique et les horaires arriveront à la prochaine synchronisation réussie",
+        _ => "offline: the city identity above applies and times arrive with the next successful sync",
+    }
 }
 
 /// The provisional saved location an offline import applies:
@@ -7896,9 +7988,15 @@ fn import_summary(
             sanitize_import_text(&imported.high_lat_rule)
         ),
         format!(
-            "• {}: {}{c} {}: {:.2}{c} {}: {:+}",
+            "• {}: {}/ {}{c} {}: {:.2}{c} {}: {:+}",
             l.theme,
             sanitize_import_text(&imported.theme),
+            sanitize_import_text(
+                imported
+                    .settings_theme
+                    .as_deref()
+                    .unwrap_or(&imported.theme)
+            ),
             l.font_size,
             imported.font_scale,
             l.hijri_adjust,
@@ -7961,8 +8059,8 @@ fn settings_fingerprint(settings: &Settings) -> Settings {
     // location identity and aborts the import.
     if let Some(saved) = &mut fingerprint.saved_location {
         saved.name = String::new();
-        saved.latitude = 0.0;
-        saved.longitude = 0.0;
+        saved.latitude = None;
+        saved.longitude = None;
         saved.timezone = String::new();
         saved.timezone_provisional = false;
         saved.country = None;
@@ -8433,7 +8531,7 @@ async fn import_settings(app: tauri::AppHandle) -> Result<Option<ShellState>, St
     // Same for saved_location (audit round 3, item 8): wrong
     // types are an explicit error, not a silent drop. The
     // validated value is authoritative over the tolerant parse.
-    let backup_saved = validate_backup_saved_location(
+    let (backup_saved, healed_placeholder) = validate_backup_saved_location_noted(
         envelope
             .get("settings")
             .and_then(|settings| settings.get("saved_location")),
@@ -8477,13 +8575,29 @@ async fn import_settings(app: tauri::AppHandle) -> Result<Option<ShellState>, St
     // Neutralize unsafe imported shortcuts (named in the summary).
     let mut notes =
         neutralize_imported_shortcuts(&mut imported, &state.store.load_settings().language);
+    // A healed placeholder saved city is named in the
+    // summary: the user confirms the city WITHOUT the
+    // fake coordinates an older build exported.
+    if healed_placeholder {
+        notes.push(import_placeholder_note(&state.store.load_settings().language).to_string());
+    }
     if let Some(loc) = &location {
         loc.validate()?;
         // Name the offline behaviour in the confirmation itself:
         // with a complete saved_location the import succeeds
-        // offline and applies those coordinates provisionally.
-        if import_provisional_saved(imported.saved_location.as_ref(), loc).is_some() {
-            notes.push(import_offline_note(&state.store.load_settings().language).to_string());
+        // offline and applies those coordinates provisionally;
+        // an identity-only city applies its identity and the
+        // times arrive with the next successful sync.
+        if let Some(provisional) = import_provisional_saved(imported.saved_location.as_ref(), loc) {
+            let lang = state.store.load_settings().language;
+            notes.push(
+                if provisional.engine_coords().is_some() {
+                    import_offline_note(&lang)
+                } else {
+                    import_offline_identity_note(&lang)
+                }
+                .to_string(),
+            );
         }
     }
     // Settings fingerprint BEFORE the dialog (round 4, item
@@ -9725,6 +9839,18 @@ fn move_to_monitor(app: &tauri::AppHandle, name: &str) -> Result<(), String> {
         })?;
     let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(fit_w, fit_h)));
     clamp_widget_into_monitor(&window);
+    // Repaint the vacated desktop area (programmed move
+    // leaves the same residue a drag would).
+    if let Ok(old_size) = window.outer_size() {
+        if (x, y) != (pos.x, pos.y) {
+            desktop::invalidate_desktop_screen_rect((
+                pos.x,
+                pos.y,
+                pos.x + old_size.width as i32,
+                pos.y + old_size.height as i32,
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -9784,6 +9910,7 @@ fn clamp_widget_into_monitor(window: &tauri::WebviewWindow) {
     };
     let mpos = monitor.position();
     let msize = monitor.size();
+    let vacated_size = size;
     // Larger than its monitor (moved to a smaller screen,
     // DPI change): shrink proportionally into it instead of
     // only clamping position and leaving overflow hidden
@@ -9818,7 +9945,17 @@ fn clamp_widget_into_monitor(window: &tauri::WebviewWindow) {
     );
     if x != pos.x || y != pos.y {
         let (ox, oy) = desktop::parent_origin(window).unwrap_or((0, 0));
-        let _ = window.set_position(Position::Physical(PhysicalPosition::new(x - ox, y - oy)));
+        if window
+            .set_position(Position::Physical(PhysicalPosition::new(x - ox, y - oy)))
+            .is_ok()
+        {
+            desktop::invalidate_desktop_screen_rect((
+                pos.x,
+                pos.y,
+                pos.x + vacated_size.width as i32,
+                pos.y + vacated_size.height as i32,
+            ));
+        }
     }
 }
 
@@ -11734,6 +11871,148 @@ mod tests {
     }
 
     #[test]
+    fn backup_placeholder_saved_city_heals_not_refuses() {
+        // Older backup: saved city with Aladhan's
+        // placeholder pair. The import must not refuse
+        // whole; the fake pair drops to identity-only,
+        // city + timezone kept, and the heal is flagged
+        // for the summary note. Other corruption in the
+        // same record still refuses whole.
+        let poisoned = serde_json::json!({
+            "name": "Alexandria، Egypt",
+            "location": {"kind": "city", "city": "Alexandria", "country": "Egypt"},
+            "latitude": 8.8888888, "longitude": 7.7777777,
+            "timezone": "Africa/Cairo", "timezone_provisional": false,
+            "country": "Egypt"
+        });
+        let (saved, healed) = validate_backup_saved_location_noted(Some(&poisoned)).unwrap();
+        assert!(healed);
+        let saved = saved.unwrap();
+        assert_eq!(saved.latitude, None);
+        assert_eq!(saved.longitude, None);
+        assert_eq!(saved.location.label(), "Alexandria، Egypt");
+        assert_eq!(saved.timezone, "Africa/Cairo");
+        // Summary names the heal in every language.
+        for lang in cache::LANGUAGES {
+            assert!(!import_placeholder_note(lang).is_empty(), "{lang}");
+            assert!(!import_offline_identity_note(lang).is_empty(), "{lang}");
+        }
+        let summary = import_summary(
+            "en",
+            &Settings {
+                saved_location: Some(saved.clone()),
+                ..Settings::default()
+            },
+            Some(&saved.location),
+            &[import_placeholder_note("en").to_string()],
+        );
+        assert!(summary.contains("placeholder"), "{summary}");
+        assert!(!summary.contains("8.8889"), "{summary}");
+        // Identity-only shape imports as-is, no heal flag.
+        let identity_only = serde_json::json!({
+            "name": "Alexandria، Egypt",
+            "location": {"kind": "city", "city": "Alexandria", "country": "Egypt"},
+            "latitude": null, "longitude": null,
+            "timezone": "Africa/Cairo"
+        });
+        let (saved, healed) = validate_backup_saved_location_noted(Some(&identity_only)).unwrap();
+        assert!(!healed);
+        assert_eq!(saved.unwrap().latitude, None);
+        // Placeholder + other corruption: still explicit
+        // refusal (garbage timezone, wrong-typed half,
+        // confirmed wrong-country zone).
+        for bad in [
+            serde_json::json!({
+                "location": {"kind": "city", "city": "Alexandria", "country": "Egypt"},
+                "latitude": 8.8888888, "longitude": 7.7777777,
+                "timezone": "Not/AZone"
+            }),
+            serde_json::json!({
+                "location": {"kind": "city", "city": "Alexandria", "country": "Egypt"},
+                "latitude": "8.8888888", "longitude": 7.7777777,
+                "timezone": "Africa/Cairo"
+            }),
+            serde_json::json!({
+                "location": {"kind": "city", "city": "Benha", "country": "Egypt"},
+                "latitude": 8.8888888, "longitude": 7.7777777,
+                "timezone": "Asia/Riyadh", "timezone_provisional": false,
+                "country": "Egypt"
+            }),
+        ] {
+            assert_eq!(
+                validate_backup_saved_location(Some(&bad)).unwrap_err(),
+                "invalid_backup_saved_location",
+                "{bad}"
+            );
+        }
+        // Coords identity at the placeholder point is a
+        // real fix: kept whole, no heal.
+        let fix = serde_json::json!({
+            "name": "موقعي الحالي",
+            "location": {"kind": "coords", "latitude": 8.8888888, "longitude": 7.7777777},
+            "latitude": 8.8888888, "longitude": 7.7777777,
+            "timezone": "Africa/Lagos", "timezone_provisional": true
+        });
+        let (saved, healed) = validate_backup_saved_location_noted(Some(&fix)).unwrap();
+        assert!(!healed);
+        assert_eq!(saved.unwrap().latitude, Some(8.8888888));
+    }
+
+    #[test]
+    fn city_sync_saves_durable_identity_without_coords() {
+        // Ordinary city sync (cache carries no coords):
+        // apply_sync_result must persist the identity, not
+        // clear saved_location — cache expiry/loss then
+        // keeps the city instead of reverting to Benha.
+        let dir = std::env::temp_dir().join(format!("meeqat-city-identity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = test_state(dir.clone());
+        let alex = Location::City {
+            city: "Alexandria".into(),
+            country: "Egypt".into(),
+        };
+        let mut fresh = test_cache(alex.clone());
+        fresh.latitude = None;
+        fresh.longitude = None;
+        let generation = claim_generation_locked(&state);
+        assert_eq!(
+            apply_sync_result(&state, generation, &fresh),
+            SyncApply::Applied
+        );
+        let saved = state.store.load_saved_location().unwrap();
+        assert_eq!(saved.location, alex);
+        assert_eq!(saved.latitude, None);
+        assert_eq!(saved.timezone, fresh.timezone);
+        assert!(!saved.timezone_provisional);
+        // Payload for the identity-only place: label +
+        // timezone, no invented coordinates.
+        let payload = saved_location_payload(&saved, &Settings::default(), 3);
+        assert_eq!(payload.location_label, "Alexandria، Egypt");
+        assert_eq!(payload.latitude, None);
+        assert_eq!(payload.location_kind, "city");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Legacy cache-only city (no saved place at all):
+        // a background confirm CREATES the durable
+        // identity instead of leaving it cache-only.
+        let dir = std::env::temp_dir().join(format!("meeqat-city-confirm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = test_state(dir.clone());
+        assert!(state.store.load_saved_location().is_none());
+        let mut fresh = test_cache(alex.clone());
+        fresh.latitude = None;
+        fresh.longitude = None;
+        let generation = claim_generation_locked(&state);
+        assert_eq!(confirm_saved_location(&state, generation, &fresh), Ok(true));
+        let saved = state.store.load_saved_location().unwrap();
+        assert_eq!(saved.location, alex);
+        assert_eq!(saved.latitude, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn round33_backup_saved_location_confirmed_zone_country_mismatch() {
         // Round 33, simple item 5: a city identity
         // confirmed in another known country's zone is
@@ -11826,8 +12105,8 @@ mod tests {
                 city: "بنها".into(),
                 country: "مصر".into(),
             },
-            latitude: 30.4668,
-            longitude: 31.1848,
+            latitude: Some(30.4668),
+            longitude: Some(31.1848),
             timezone: "Asia/Riyadh".into(),
             timezone_provisional: false,
             country: Some("مصر".into()),
@@ -11849,7 +12128,7 @@ mod tests {
             SavedLocation::from_coords(30.4668, 31.1848, "Africa/Cairo".into(), false).unwrap();
         let provisional = import_provisional_saved(Some(&saved), &saved.location).unwrap();
         assert!(provisional.timezone_provisional);
-        assert_eq!(provisional.latitude, 30.4668);
+        assert_eq!(provisional.latitude, Some(30.4668));
         // A saved place for somewhere else is not applied.
         assert!(import_provisional_saved(Some(&saved), &default_location()).is_none());
         assert!(import_provisional_saved(None, &saved.location).is_none());
@@ -11860,8 +12139,8 @@ mod tests {
         let city_saved = SavedLocation::new(
             "بنها، مصر".into(),
             default_location(),
-            30.4668,
-            31.1848,
+            Some(30.4668),
+            Some(31.1848),
             "Africa/Cairo".into(),
             false,
             Some("Egypt".into()),
@@ -11875,7 +12154,7 @@ mod tests {
             let provisional =
                 import_provisional_saved(Some(&city_saved), &envelope_location).unwrap();
             assert!(provisional.timezone_provisional, "{padded:?}");
-            assert_eq!(provisional.latitude, 30.4668);
+            assert_eq!(provisional.latitude, Some(30.4668));
         }
 
         let imported = Settings {
@@ -12249,8 +12528,8 @@ mod tests {
                     city: "Riyadh\n• مزيف".into(),
                     country: "Saudi\u{202e} Arabia".into(),
                 },
-                latitude: 24.7136,
-                longitude: 46.6753,
+                latitude: Some(24.7136),
+                longitude: Some(46.6753),
                 timezone: "Asia/Riyadh\n• مزيف".into(),
                 timezone_provisional: false,
                 country: Some("egypt".into()),
@@ -13559,8 +13838,8 @@ mod tests {
                 city: "New York".into(),
                 country: "United States".into(),
             },
-            40.7128,
-            -74.0060,
+            Some(40.7128),
+            Some(-74.0060),
             "America/New_York".into(),
             false,
             Some("United States".into()),
@@ -13687,8 +13966,8 @@ mod tests {
                 latitude: 24.7136,
                 longitude: 46.6753,
             },
-            24.7136,
-            46.6753,
+            Some(24.7136),
+            Some(46.6753),
             "Asia/Riyadh".into(),
             true,
             None,
@@ -13703,8 +13982,8 @@ mod tests {
                 city: "Riyadh".into(),
                 country: "Saudi Arabia".into(),
             },
-            24.7136,
-            46.6753,
+            Some(24.7136),
+            Some(46.6753),
             "Asia/Riyadh".into(),
             true,
             None,
@@ -13758,8 +14037,8 @@ mod tests {
                 city: "New York".into(),
                 country: "United States".into(),
             },
-            40.7128,
-            -74.0060,
+            Some(40.7128),
+            Some(-74.0060),
             "America/New_York".into(),
             false,
             Some("United States".into()),
@@ -15639,8 +15918,8 @@ Exec="/opt/\\$x/meeqat""#
                     city: city.into(),
                     country: country.into(),
                 },
-                latitude: lat,
-                longitude: long,
+                latitude: Some(lat),
+                longitude: Some(long),
                 timezone: tz.into(),
                 timezone_provisional: false,
                 country: Some(country.into()),
@@ -15664,8 +15943,8 @@ Exec="/opt/\\$x/meeqat""#
                     latitude: lat,
                     longitude: long,
                 },
-                latitude: lat,
-                longitude: long,
+                latitude: Some(lat),
+                longitude: Some(long),
                 timezone: tz.into(),
                 timezone_provisional: false,
                 country: None,

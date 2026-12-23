@@ -223,6 +223,25 @@
     return (c === 'بنها' || c === 'benha')
       && (k === 'مصر' || k === 'egypt');
   }
+  // Aladhan's city endpoints report this exact placeholder
+  // pair as meta coordinates for EVERY city (cache.rs
+  // is_placeholder_coords, live-verified 23 Dec 2026). It
+  // is not a position: a city identity (or a payload with
+  // no proven coords identity) carrying it has NO
+  // coordinates — the pair drops whole, while the city
+  // name and timezone stay. A proven coords identity at
+  // exactly this point is the user's own fix and stays
+  // legitimate, exactly as in Rust. Frontend defence in
+  // depth: Rust already cleans the stored record and
+  // refuses/heals the poisoned import, but a payload that
+  // reached this layer with the pair used to win over the
+  // correct cached days in the local engine (~2 h off).
+  function isPlaceholderCoords(latitude, longitude) {
+    return typeof latitude === 'number'
+      && typeof longitude === 'number'
+      && Math.abs(latitude - 8.8888888) <= 1e-9
+      && Math.abs(longitude - 7.7777777) <= 1e-9;
+  }
   // One Location identity (cache.rs Location + validate):
   // {kind:'city', city, country} with trimmed parts of at
   // most 80 chars and no unsafe display chars, or
@@ -270,10 +289,16 @@
   }
   // cache.rs parse_saved_location + SavedLocation::new /
   // validate: a complete record or nothing — wrong types,
-  // a missing identity/coordinates, identity/engine
-  // mismatch, a garbage (or unconfirmed-empty) timezone,
-  // unsafe display text, or Benha identity with far
-  // coordinates (round-32 guard) drops the whole record.
+  // a missing identity, identity/engine mismatch, a
+  // garbage (or unconfirmed-empty) timezone, unsafe
+  // display text, or Benha identity with far coordinates
+  // (round-32 guard) drops the whole record. A CITY
+  // identity may carry no coordinates at all (both
+  // null/absent — the durable city identity, cache.rs
+  // SavedLocation with latitude/longitude None), and the
+  // Aladhan placeholder pair on a city identity heals to
+  // that same no-coordinates shape, keeping the city name
+  // and timezone instead of dropping the place.
   function parseSavedLocation(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     var saved = ownObject(raw);
@@ -295,7 +320,26 @@
     }
     var lat = normalizeCoord(saved.latitude, 90);
     var lng = normalizeCoord(saved.longitude, 180);
-    if (lat === null || lng === null) return null;
+    // No-coordinates city identity: both halves absent or
+    // explicit null. One half only is a broken record,
+    // never a place. A present-but-wrong-typed half reads
+    // null here and must not pose as the absent shape.
+    var latAbsent = !present(saved, 'latitude')
+      || saved.latitude === null;
+    var lngAbsent = !present(saved, 'longitude')
+      || saved.longitude === null;
+    if (lat === null || lng === null) {
+      if (!(loc.kind === 'city' && latAbsent && lngAbsent)) {
+        return null;
+      }
+      lat = null;
+      lng = null;
+    } else if (loc.kind === 'city'
+        && isPlaceholderCoords(lat, lng)) {
+      // Poisoned older record: heal to identity-only.
+      lat = null;
+      lng = null;
+    }
     // Raw unsafe text refuses before collapsing could
     // launder a newline into a space (tab excepted).
     var rawUnsafe = function (text) {
@@ -319,7 +363,8 @@
     if (loc.kind === 'coords'
         && (Math.abs(loc.latitude - lat) > 1e-9
           || Math.abs(loc.longitude - lng) > 1e-9)) return null;
-    if (loc.kind === 'city' && isBenhaIdentity(loc.city, loc.country)
+    if (loc.kind === 'city' && lat !== null
+        && isBenhaIdentity(loc.city, loc.country)
         && (Math.abs(lat - 30.4668) > 0.5
           || Math.abs(lng - 31.1848) > 0.5)) return null;
     if (timezone === '' ? !provisional : !validTimezone(timezone)) {
@@ -470,6 +515,12 @@
       '');
   }
 
+  var THEME_IDS = ['dark', 'light', 'amoled'];
+  function normalizeTheme(value, fallback) {
+    return THEME_IDS.indexOf(value) >= 0 ? value
+      : (THEME_IDS.indexOf(fallback) >= 0 ? fallback : 'dark');
+  }
+
   function normalizeSettings(raw) {
     // Own properties only, null-prototype (round 32 small
     // 1, see ownObject): a "__proto__" entry or any other
@@ -538,6 +589,22 @@
     var locationLabel = hasVisibleContent(rawLabel)
       ? trimLabelEdges(rawLabel) : derivedLabel;
     var rawKind = pick(['location_kind', 'kind']);
+    var locationKind = rawKind === 'coords' || rawKind === 'city'
+      ? rawKind : null;
+    var latitude = normalizeCoord(pick(['latitude', 'lat']), 90);
+    var longitude = normalizeCoord(
+      pick(['longitude', 'lng', 'lon']), 180);
+    // Placeholder pair (see isPlaceholderCoords): no
+    // coordinates at all unless a coords identity proves
+    // the pair is the user's own fix. Pair-level: both
+    // halves drop together, the label/timezone stay, and
+    // a lower level's stale pair never resurrects (the
+    // pick above already chose this level's value).
+    if (locationKind !== 'coords'
+        && isPlaceholderCoords(latitude, longitude)) {
+      latitude = null;
+      longitude = null;
+    }
     var scale = typeof s.scale === 'number' && isFinite(s.scale) ? s.scale : 1;
     return {
       scale: Math.min(2.5, Math.max(0.35, scale)),
@@ -574,7 +641,13 @@
         && (s.hijri_adjust === 1 || s.hijri_adjust === -1)
         ? s.hijri_adjust : 0,
       muezzin: MUEZZIN_IDS.indexOf(s.muezzin) >= 0 ? s.muezzin : 'default',
-      theme: s.theme === 'light' ? 'light' : 'dark',
+      // Widget theme + separate settings-window theme,
+      // each dark | light | amoled. Migration: a record
+      // from before the split has no settings_theme, so
+      // it inherits the (normalized) widget theme — the
+      // old single value becomes both, nothing breaks.
+      theme: normalizeTheme(s.theme),
+      settings_theme: normalizeTheme(s.settings_theme, normalizeTheme(s.theme)),
       font_scale: typeof s.font_scale === 'number' && isFinite(s.font_scale)
         ? Math.min(1.3, Math.max(0.85, s.font_scale)) : 1,
       ramadan_mode: s.ramadan_mode === 'on' || s.ramadan_mode === 'off' ? s.ramadan_mode : 'auto',
@@ -604,15 +677,14 @@
       // Location rides along when present (backup export/import and
       // any shell payload that carries it); absent stays null so a
       // settings-only payload never invents a location.
-      latitude: normalizeCoord(pick(['latitude', 'lat']), 90),
-      longitude: normalizeCoord(pick(['longitude', 'lng', 'lon']), 180),
+      latitude: latitude,
+      longitude: longitude,
       // A garbage timezone is dropped, never applied
       // (cache.rs valid_timezone); a real one passes exact.
       timezone: validTimezone(pick(['timezone']))
         ? pick(['timezone']) : null,
       location_label: locationLabel,
-      location_kind: rawKind === 'coords' || rawKind === 'city'
-        ? rawKind : null,
+      location_kind: locationKind,
       // Dedupe keys ride along (Rust import summary names them;
       // a backup replace must not silently drop them here).
       reminder_last: normalizeDedupeKey(s.reminder_last),
@@ -981,6 +1053,21 @@
       };
     } else {
       identity = splitCityLabel(label);
+      if (identity) {
+        // City identity without coordinates (incl. a
+        // placeholder pair normalizeSettings just dropped):
+        // export the durable identity-only saved_location
+        // too, so the timezone survives the round trip and
+        // an offline import keeps this city instead of
+        // falling back to the Benha default. The fake pair
+        // itself never enters the file.
+        normalized.saved_location = {
+          name: label, location: identity,
+          latitude: null, longitude: null,
+          timezone: normalized.timezone || '',
+          timezone_provisional: !normalized.timezone
+        };
+      }
     }
     if (identity) backup.location = identity;
     return JSON.stringify(backup);
@@ -1254,6 +1341,18 @@
     // value must read as the safe side here too, never as
     // the feature being on.
     var prayers = normalizePrayers(s.adhan_prayers);
+    // The summary is what the user confirms: a placeholder
+    // pair on anything but a proven coords identity reads
+    // as no coordinates here too, even off an unnormalized
+    // input, so the confirmation never shows the fake
+    // position as the place being imported.
+    var summaryLat = typeof s.latitude === 'number' ? s.latitude : null;
+    var summaryLng = typeof s.longitude === 'number' ? s.longitude : null;
+    if (s.location_kind !== 'coords'
+        && isPlaceholderCoords(summaryLat, summaryLng)) {
+      summaryLat = null;
+      summaryLng = null;
+    }
     return {
       autostart: defaultTrue(s, 'autostart'),
       tray_visible: defaultTrue(s, 'tray_visible'),
@@ -1271,8 +1370,8 @@
       language: s.language || 'ar',
       location_label: s.location_label || null,
       location_kind: s.location_kind || null,
-      latitude: typeof s.latitude === 'number' ? s.latitude : null,
-      longitude: typeof s.longitude === 'number' ? s.longitude : null,
+      latitude: summaryLat,
+      longitude: summaryLng,
       timezone: validTimezone(s.timezone) ? s.timezone : null,
       scale: typeof s.scale === 'number' ? s.scale : 1,
       tracking_enabled: s.tracking_enabled === true,
@@ -1290,7 +1389,8 @@
         && METHOD_IDS.indexOf(s.calc_method) >= 0 ? s.calc_method : null,
       asr_school: Number.isInteger(s.asr_school) && s.asr_school === 1 ? 1 : 0,
       high_lat_rule: s.high_lat_rule || 'angle',
-      theme: s.theme === 'light' ? 'light' : 'dark',
+      theme: normalizeTheme(s.theme),
+      settings_theme: normalizeTheme(s.settings_theme, normalizeTheme(s.theme)),
       font_scale: typeof s.font_scale === 'number' ? s.font_scale : 1,
       hijri_adjust: Number.isInteger(s.hijri_adjust)
         && (s.hijri_adjust === 1 || s.hijri_adjust === -1)
@@ -1314,6 +1414,7 @@
   var api = { normalizeSettings: normalizeSettings,
     hasVisibleContent: hasVisibleContent,
     trimLabelEdges: trimLabelEdges,
+    isPlaceholderCoords: isPlaceholderCoords,
     makeBackup: makeBackup, parseBackup: parseBackup,
     backupSummary: backupSummary, MAX_BACKUP_BYTES: MAX_BACKUP_BYTES,
     validateShortcut: validateShortcut,

@@ -170,6 +170,18 @@ pub fn reassert_widget_styles(window: &tauri::WebviewWindow) {
     let _ = window;
 }
 
+/// Repaint the desktop area a programmed move/resize just
+/// vacated (monitor move, clamp, rescue), so no stale
+/// widget residue stays on the wallpaper/icons. Screen
+/// coordinates; the virtual-screen origin conversion is
+/// inside. No-op off Windows.
+pub fn invalidate_desktop_screen_rect(rect: (i32, i32, i32, i32)) {
+    #[cfg(windows)]
+    imp::invalidate_desktop_rect(rect);
+    #[cfg(not(windows))]
+    let _ = rect;
+}
+
 /// True when the underlying OS window still exists AND is still the
 /// widget (identity-verified on Windows, so a recycled handle owned
 /// by the settings window reads as dead). On Windows a
@@ -251,12 +263,21 @@ pub fn ensure_window_on_screen(window: &tauri::WebviewWindow) -> bool {
         return false;
     };
     let (ox, oy) = parent_origin(window).unwrap_or((0, 0));
-    window
+    let moved = window
         .set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
             x - ox,
             y - oy,
         )))
-        .is_ok()
+        .is_ok();
+    if moved {
+        invalidate_desktop_screen_rect((
+            pos.x,
+            pos.y,
+            pos.x + size.width as i32,
+            pos.y + size.height as i32,
+        ));
+    }
+    moved
 }
 
 /// True when the window's reported position must not be
@@ -520,6 +541,55 @@ mod style_logic {
             && (captured.token == 0 || captured.token == observed_token)
     }
 
+    /// Gate for REPAIRING frame-bit drift on the captured
+    /// widget (tao restoring caption/thickframe on
+    /// show/focus). Strict `fingerprint_matches` requires
+    /// the frame bits to already equal the captured
+    /// frameless state, so a framed widget failed identity
+    /// everywhere and the repair that strips the frame was
+    /// unreachable — the hover thread exited, reassert
+    /// skipped, the widget stayed a framed black window.
+    /// This gate ignores frame bits but is STRICTER than
+    /// identity elsewhere: the captured token must be
+    /// nonzero and match, so a recycled settings window
+    /// (same pid/tid/class, token 0) can never be
+    /// frame-stripped through it. After repair the strict
+    /// fingerprint must pass again; callers verify that.
+    pub fn fingerprint_matches_for_frame_repair(
+        captured: &Fingerprint,
+        observed_pid: u32,
+        observed_tid: u32,
+        observed_class: &str,
+        observed_token: usize,
+    ) -> bool {
+        captured.token != 0
+            && captured.token == observed_token
+            && captured.pid == observed_pid
+            && captured.tid == observed_tid
+            && captured.class == observed_class
+    }
+
+    /// Screen rect -> desktop-window client rect for
+    /// RedrawWindow: the desktop window spans the whole
+    /// VIRTUAL screen, so its client origin is the
+    /// virtual-screen origin (SM_XVIRTUALSCREEN /
+    /// SM_YVIRTUALSCREEN), negative when a monitor sits
+    /// left of / above the primary. Feeding raw screen
+    /// coordinates invalidated a rect shifted by that
+    /// origin — the vacated desktop area kept a stale
+    /// trail on multi-monitor setups.
+    pub fn desktop_client_rect(
+        rect: (i32, i32, i32, i32),
+        virtual_origin: (i32, i32),
+    ) -> (i32, i32, i32, i32) {
+        (
+            rect.0 - virtual_origin.0,
+            rect.1 - virtual_origin.1,
+            rect.2 - virtual_origin.0,
+            rect.3 - virtual_origin.1,
+        )
+    }
+
     /// Desired (style, ex-style) for the widget. Ex-style always
     /// re-asserts tool-window and clears app-window/topmost (tao
     /// rewrites ex-style from its own flags and drops
@@ -625,6 +695,44 @@ mod style_logic {
             return InteractionAction::Repin;
         }
         InteractionAction::Hold
+    }
+
+    /// Desktop-layer loss (Refresh / Explorer rebuild):
+    /// the widget was pinned and its WorkerW parent is
+    /// gone, or a previous recovery pin failed. The
+    /// interaction thread polls every 50 ms, so recovery
+    /// starts immediately instead of waiting for the 5 s
+    /// watchdog tick (the widget vanished for seconds
+    /// after a desktop Refresh, Ahmed's device test).
+    /// Retries back off so a genuinely absent WorkerW
+    /// (fallback always-on-bottom) is not searched on
+    /// every poll. Never while hover-interacting (the
+    /// unpinned state is deliberate) or tray-hidden.
+    pub fn desktop_layer_repin_due(
+        visible: bool,
+        interacting: bool,
+        pinned: bool,
+        was_pinned: bool,
+        attempts: u32,
+        ms_since_attempt: u64,
+    ) -> bool {
+        if !visible || interacting || pinned {
+            return false;
+        }
+        if was_pinned && attempts == 0 {
+            return true;
+        }
+        if attempts == 0 {
+            return false;
+        }
+        let delay_ms = match attempts {
+            1 => 500,
+            2 => 1_000,
+            3 => 2_000,
+            4 => 4_000,
+            _ => 5_000,
+        };
+        ms_since_attempt >= delay_ms
     }
 
     /// Should a minimized widget be restored (round 5, item 8)?
@@ -1042,6 +1150,121 @@ mod style_logic {
                 WS_CHILD | 0x1000_0000, // WS_VISIBLE
                 0x1234
             ));
+        }
+
+        #[test]
+        fn frame_drift_is_repairable_only_for_the_stamped_widget() {
+            // tao restored the full frame: strict identity
+            // fails (that is the discriminator), but the
+            // repair gate passes for the stamped widget so
+            // the strip is reachable, and after stripping
+            // strict identity passes again.
+            let framed = WS_CHILD | FRAME_BITS;
+            assert!(!fingerprint_matches(
+                &captured(),
+                42,
+                7,
+                "Tauri Window",
+                framed,
+                0x1234
+            ));
+            assert!(fingerprint_matches_for_frame_repair(
+                &captured(),
+                42,
+                7,
+                "Tauri Window",
+                0x1234
+            ));
+            let (repaired, _) = repaired_styles(framed, 0, true);
+            assert_eq!(repaired & FRAME_BITS, 0);
+            assert!(fingerprint_matches(
+                &captured(),
+                42,
+                7,
+                "Tauri Window",
+                repaired,
+                0x1234
+            ));
+            // Thin title bar only (caption alone) likewise.
+            assert!(fingerprint_matches_for_frame_repair(
+                &captured(),
+                42,
+                7,
+                "Tauri Window",
+                0x1234
+            ));
+            let (repaired, _) = unpinned_styles(WS_POPUP | WS_CAPTION, 0);
+            assert_eq!(repaired & FRAME_BITS, 0);
+            // Recycled settings window: same pid/tid/class,
+            // no token — never frame-stripped.
+            assert!(!fingerprint_matches_for_frame_repair(
+                &captured(),
+                42,
+                7,
+                "Tauri Window",
+                0
+            ));
+            // Wrong token / pid / tid / class all refuse.
+            for (pid, tid, class, token) in [
+                (42, 7, "Tauri Window", 0x9999),
+                (99, 7, "Tauri Window", 0x1234),
+                (42, 8, "Tauri Window", 0x1234),
+                (42, 7, "Other", 0x1234),
+            ] {
+                assert!(!fingerprint_matches_for_frame_repair(
+                    &captured(),
+                    pid,
+                    tid,
+                    class,
+                    token
+                ));
+            }
+            // Fingerprint-only identity (token 0 captured)
+            // cannot use the repair gate either.
+            let mut unstamped = captured();
+            unstamped.token = 0;
+            assert!(!fingerprint_matches_for_frame_repair(
+                &unstamped,
+                42,
+                7,
+                "Tauri Window",
+                0
+            ));
+        }
+
+        #[test]
+        fn desktop_client_rect_shifts_by_virtual_origin() {
+            // Second monitor left/above primary: virtual
+            // origin negative, client rect shifts right/down.
+            assert_eq!(
+                desktop_client_rect((-100, 50, 300, 250), (-1920, -200)),
+                (1820, 250, 2220, 450)
+            );
+            // Single monitor: unchanged.
+            assert_eq!(
+                desktop_client_rect((10, 20, 30, 40), (0, 0)),
+                (10, 20, 30, 40)
+            );
+        }
+
+        #[test]
+        fn desktop_layer_loss_repins_immediately_then_backs_off() {
+            // Was pinned, parent gone: immediate.
+            assert!(desktop_layer_repin_due(true, false, false, true, 0, 0));
+            // Never pinned (fallback): no poll-rate search.
+            assert!(!desktop_layer_repin_due(
+                true, false, false, false, 0, 999_999
+            ));
+            // Hover-interacting / hidden / pinned: never.
+            assert!(!desktop_layer_repin_due(true, true, false, true, 0, 0));
+            assert!(!desktop_layer_repin_due(false, false, false, true, 0, 0));
+            assert!(!desktop_layer_repin_due(true, false, true, true, 0, 0));
+            // Failed recovery retries with backoff.
+            assert!(!desktop_layer_repin_due(true, false, false, true, 1, 499));
+            assert!(desktop_layer_repin_due(true, false, false, true, 1, 500));
+            assert!(!desktop_layer_repin_due(true, false, false, true, 3, 1_999));
+            assert!(desktop_layer_repin_due(true, false, false, true, 3, 2_000));
+            assert!(desktop_layer_repin_due(true, false, false, true, 9, 5_000));
         }
 
         #[test]
@@ -1486,7 +1709,11 @@ mod imp {
         // stable user32 exports, declared directly like above.
         fn GetDesktopWindow() -> HWND;
         fn RedrawWindow(hwnd: HWND, rect: *const RECT, region: usize, flags: u32) -> i32;
+        fn GetSystemMetrics(index: i32) -> i32;
     }
+    // Virtual-screen origin metrics (stable Win32 values).
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
 
     // RedrawWindow flags (stable Win32 values).
     const RDW_INVALIDATE: u32 = 0x0001;
@@ -1501,14 +1728,25 @@ mod imp {
     /// invalidates the area the WorkerW child used to cover
     /// (Ahmed's device test, 23 Dec 2026). RDW_ALLCHILDREN
     /// reaches Progman/WorkerW/DefView under the desktop
-    /// window; the rect is in screen coordinates, which for
-    /// the desktop window are its client coordinates.
-    fn invalidate_desktop_rect(rect: (i32, i32, i32, i32)) {
+    /// window. RedrawWindow takes CLIENT coordinates of the
+    /// desktop window, whose origin is the VIRTUAL-screen
+    /// top-left — negative with a monitor left of / above
+    /// the primary — so the screen rect is shifted by that
+    /// origin (raw screen coords repainted the wrong area
+    /// on multi-monitor setups).
+    pub fn invalidate_desktop_rect(rect: (i32, i32, i32, i32)) {
+        let origin = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+            )
+        };
+        let client = style_logic::desktop_client_rect(rect, origin);
         let r = RECT {
-            left: rect.0,
-            top: rect.1,
-            right: rect.2,
-            bottom: rect.3,
+            left: client.0,
+            top: client.1,
+            right: client.2,
+            bottom: client.3,
         };
         unsafe {
             RedrawWindow(
@@ -1846,10 +2084,16 @@ mod imp {
                         // safe. The search itself never runs under
                         // PIN_LOCK and never on the main thread.
                         let searchable = hwnd_of(&job.window).is_some_and(|hwnd| {
-                            fallback_alive(hwnd)
-                                && lock(&WIDGET_IDENTITY).as_ref().is_none_or(|identity| {
+                            let registered = lock(&WIDGET_IDENTITY).clone();
+                            let framed_but_ours = registered.as_ref().is_some_and(|identity| {
+                                identity.hwnd == hwnd as usize
+                                    && identity_matches_for_frame_repair(hwnd, identity)
+                            });
+                            (fallback_alive(hwnd) || framed_but_ours)
+                                && registered.as_ref().is_none_or(|identity| {
                                     identity.hwnd != hwnd as usize
                                         || identity_matches(hwnd, identity)
+                                        || identity_matches_for_frame_repair(hwnd, identity)
                                 })
                         });
                         let workerw = if searchable { find_workerw() } else { None };
@@ -2013,7 +2257,12 @@ mod imp {
                 pid,
                 tid,
                 class: class_name(hwnd),
-                style_bits: style_logic::identity_style_bits(full_style(hwnd)),
+                // Desired frameless state, not whatever
+                // partial frame tao had restored at capture
+                // time: capturing drifted bits made strict
+                // identity fail after the repair stripped
+                // them, stranding the frame repair itself.
+                style_bits: 0,
                 token,
             },
         })
@@ -2045,6 +2294,45 @@ mod imp {
             full_style(hwnd),
             token,
         )
+    }
+
+    /// Frame-repair gate (see style_logic): same stamped
+    /// widget, frame bits ignored. Token must match, so a
+    /// recycled settings window never passes.
+    fn identity_matches_for_frame_repair(hwnd: HWND, identity: &WidgetIdentity) -> bool {
+        if hwnd as usize != identity.hwnd || unsafe { IsWindow(hwnd) } == 0 {
+            return false;
+        }
+        let (pid, tid) = pid_tid(hwnd);
+        let prop = wide(WIDGET_PROP);
+        let token = unsafe { GetPropW(hwnd, prop.as_ptr()) as usize };
+        style_logic::fingerprint_matches_for_frame_repair(
+            &identity.fingerprint,
+            pid,
+            tid,
+            &class_name(hwnd),
+            token,
+        )
+    }
+
+    /// Identity check that first REPAIRS frame-bit drift:
+    /// strict identity, or (repair gate + strip frame +
+    /// strict identity again). This makes the frameless
+    /// repair reachable in every state — pinned, hover-
+    /// unpinned, dragging, after focus/window changes —
+    /// instead of the framed widget failing identity and
+    /// every repair path skipping it (thin title bar that
+    /// never went away, hover thread dying on drift).
+    /// Caller holds PIN_LOCK.
+    fn repair_frame_drift(hwnd: HWND, identity: &WidgetIdentity) -> bool {
+        if identity_matches(hwnd, identity) {
+            return true;
+        }
+        if !identity_matches_for_frame_repair(hwnd, identity) {
+            return false;
+        }
+        reassert_styles(hwnd);
+        identity_matches(hwnd, identity)
     }
 
     /// Is this handle still the widget? Full identity check when
@@ -2139,14 +2427,55 @@ mod imp {
         1 // continue
     }
 
+    /// Existing WorkerW only, NO spawn message: classic
+    /// sibling behind the DefView host, or the newer
+    /// Progman-child topology. Hover re-pins and other
+    /// routine paths use this first — sending the spawn
+    /// message on every hover-leave made Explorer rebuild
+    /// the desktop layer needlessly (flicker/disappear).
+    fn find_existing_workerw() -> Option<HWND> {
+        let mut search = WorkerSearch {
+            workerw: std::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(Some(enum_proc), &mut search as *mut WorkerSearch as LPARAM);
+        }
+        if !search.workerw.is_null() {
+            return Some(search.workerw);
+        }
+        let progman_class = wide("Progman");
+        let progman = unsafe { FindWindowW(progman_class.as_ptr(), std::ptr::null()) };
+        if progman.is_null() {
+            return None;
+        }
+        let workerw_class = wide("WorkerW");
+        let child = unsafe {
+            FindWindowExW(
+                progman,
+                std::ptr::null_mut(),
+                workerw_class.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if child.is_null() {
+            None
+        } else {
+            Some(child)
+        }
+    }
+
     fn find_workerw() -> Option<HWND> {
+        if let Some(workerw) = find_existing_workerw() {
+            return Some(workerw);
+        }
         let progman_class = wide("Progman");
         let progman = unsafe { FindWindowW(progman_class.as_ptr(), std::ptr::null()) };
         if progman.is_null() {
             return None; // Explorer not up (yet) — watchdog retries.
         }
         // Two known parameter variants; the second is reported to be
-        // needed on some Windows 11 builds. Harmless if already spawned.
+        // needed on some Windows 11 builds. Only sent when no
+        // WorkerW exists yet (first pin / Explorer restart).
         for (wparam, lparam) in [(0usize, 0isize), (0xD, 1)] {
             let mut result: usize = 0;
             unsafe {
@@ -2160,28 +2489,8 @@ mod imp {
                     &mut result,
                 );
             }
-            // Classic: WorkerW sibling behind the DefView host.
-            let mut search = WorkerSearch {
-                workerw: std::ptr::null_mut(),
-            };
-            unsafe {
-                EnumWindows(Some(enum_proc), &mut search as *mut WorkerSearch as LPARAM);
-            }
-            if !search.workerw.is_null() {
-                return Some(search.workerw);
-            }
-            // Newer Win11 topology: WorkerW is a child of Progman.
-            let workerw_class = wide("WorkerW");
-            let child = unsafe {
-                FindWindowExW(
-                    progman,
-                    std::ptr::null_mut(),
-                    workerw_class.as_ptr(),
-                    std::ptr::null(),
-                )
-            };
-            if !child.is_null() {
-                return Some(child);
+            if let Some(workerw) = find_existing_workerw() {
+                return Some(workerw);
             }
         }
         None
@@ -2326,7 +2635,11 @@ mod imp {
         orig_origin: (i32, i32),
     ) {
         unsafe {
-            SetWindowLongPtrW(hwnd, GWL_STYLE, orig_style);
+            // Never restore a frame: orig_style may carry
+            // tao-restored caption/thickframe bits, and the
+            // widget is frameless in every state.
+            let frameless = (orig_style as u32 & !style_logic::FRAME_BITS) as i32 as isize;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_exstyle);
             SetWindowPos(
                 hwnd,
@@ -2380,7 +2693,10 @@ mod imp {
         workerw: Option<HWND>,
         desired_visible: bool,
     ) -> bool {
-        let identity_ok = |hwnd: HWND| identity_matches(hwnd, identity);
+        // Frame drift is repaired, not fatal, at every
+        // identity gate in here (already-pinned included:
+        // it used to report success with the frame intact).
+        let identity_ok = |hwnd: HWND| repair_frame_drift(hwnd, identity);
         if !identity_ok(hwnd) {
             return false;
         }
@@ -2542,7 +2858,7 @@ mod imp {
     /// the re-pin) on success. Caller holds PIN_LOCK and has
     /// identity-verified `hwnd`.
     fn unpin_for_interaction(hwnd: HWND, identity: &WidgetIdentity) -> Option<HWND> {
-        if !identity_matches(hwnd, identity) {
+        if !repair_frame_drift(hwnd, identity) {
             return None;
         }
         let parent = unsafe { GetParent(hwnd) };
@@ -2561,7 +2877,7 @@ mod imp {
             if new_exstyle as i32 as isize != exstyle {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_exstyle as i32 as isize);
             }
-            if !identity_matches(hwnd, identity) {
+            if !repair_frame_drift(hwnd, identity) {
                 return None;
             }
             SetParent(hwnd, std::ptr::null_mut());
@@ -2634,22 +2950,45 @@ mod imp {
         // vacates it, and the desktop must repaint it or a
         // black trail stays behind (see invalidate_desktop_rect).
         let mut last_rect: Option<(i32, i32, i32, i32)> = None;
+        // Desktop-layer loss recovery (Refresh rebuilds
+        // WorkerW): was_pinned remembers a real pin so its
+        // loss re-pins on the next 50 ms poll instead of
+        // the 5 s watchdog tick; attempts back off retries.
+        let mut was_pinned = false;
+        let mut layer_attempts: u32 = 0;
+        let mut layer_attempt_at: Option<std::time::Instant> = None;
         loop {
             if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
                 return;
             }
-            {
+            enum Act {
+                Hold,
+                Repin,
+            }
+            let act = {
                 let _guard = lock(&PIN_LOCK);
                 if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
                     return;
                 }
                 let hwnd = identity.hwnd as HWND;
-                if !identity_matches(hwnd, &identity) {
+                // Frame drift (focus/window changes make tao
+                // restore caption bits) is repaired here,
+                // not fatal: the old strict check killed
+                // this thread, leaving the widget framed
+                // and/or stranded unpinned behind the icons
+                // (hover-disappear after opening/closing an
+                // app, Ahmed's device test).
+                if !repair_frame_drift(hwnd, &identity) {
                     return; // watchdog recreates
                 }
                 let visible = full_style(hwnd) & style_logic::WS_VISIBLE != 0;
                 let interacting = INTERACTION_UNPINNED.load(Ordering::SeqCst);
                 let pinned = parent_is_workerw(hwnd);
+                if pinned {
+                    was_pinned = true;
+                    layer_attempts = 0;
+                    layer_attempt_at = None;
+                }
                 let cursor_inside = match (cursor_pos(), window_rect(hwnd)) {
                     (Some((x, y)), Some(rect)) => style_logic::point_in_rect(
                         x,
@@ -2682,6 +3021,32 @@ mod imp {
                         }
                         last_rect = Some(current);
                     }
+                    // Keep the hover-unpinned widget directly
+                    // above the desktop icon layer: focus /
+                    // window changes (app opened and closed
+                    // over it) can restack it behind Progman/
+                    // WorkerW, where it vanishes on hover.
+                    // Z-order only, no activation, not while
+                    // a button is held (drag/resize owns it).
+                    if visible && cursor_inside && !left_button_down() {
+                        let insert_after = unpinned_insert_after();
+                        if insert_after != hwnd {
+                            unsafe {
+                                SetWindowPos(
+                                    hwnd,
+                                    insert_after,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                                );
+                            }
+                        }
+                        // A frame restored mid-hover is
+                        // stripped on this same poll.
+                        reassert_styles(hwnd);
+                    }
                 }
                 match style_logic::interaction_action(
                     pinned,
@@ -2698,31 +3063,85 @@ mod imp {
                             last_rect =
                                 window_rect(hwnd).map(|r| (r.left, r.top, r.right, r.bottom));
                         }
+                        Act::Hold
                     }
-                    style_logic::InteractionAction::Repin => {
-                        INTERACTION_UNPINNED.store(false, Ordering::SeqCst);
-                        away_since = None;
-                        // Re-pin into a FRESHLY searched WorkerW,
-                        // not only the cached one: a desktop
-                        // Refresh rebuilds the icon/WorkerW layer,
-                        // and re-pinning into the stale layer
-                        // leaves the widget behind the new icons
-                        // (hover-disappear, Ahmed 23 Dec 2026).
-                        // Cached handle is the fallback when the
-                        // search finds nothing; pin_hwnd
-                        // class-checks either, and the watchdog's
-                        // search takes over on failure.
-                        let workerw = find_workerw().or(cached_workerw);
-                        pin_hwnd(hwnd, &identity, workerw, visible);
-                        cached_workerw = None;
-                        // The re-parent itself can leave the same
-                        // black residue at the final rect; repaint
-                        // it once the widget is back in WorkerW.
-                        if let Some(rect) = last_rect.take() {
-                            invalidate_desktop_rect(rect);
+                    style_logic::InteractionAction::Repin => Act::Repin,
+                    style_logic::InteractionAction::Hold => {
+                        let ms_since = layer_attempt_at
+                            .map(|at| at.elapsed().as_millis() as u64)
+                            .unwrap_or(0);
+                        if style_logic::desktop_layer_repin_due(
+                            visible,
+                            interacting,
+                            pinned,
+                            was_pinned,
+                            layer_attempts,
+                            ms_since,
+                        ) {
+                            Act::Repin
+                        } else {
+                            Act::Hold
                         }
                     }
-                    style_logic::InteractionAction::Hold => {}
+                }
+            };
+            if matches!(act, Act::Repin) {
+                // WorkerW search OUTSIDE PIN_LOCK (it can
+                // wait on Explorer; holding the lock through
+                // it stalled every other desktop action and
+                // froze the widget mid-hover). Existing
+                // WorkerW first: no spawn message on routine
+                // hover-leave. Cached handle is the fallback;
+                // pin_hwnd class-checks either.
+                let workerw = find_workerw().or(cached_workerw);
+                let _guard = lock(&PIN_LOCK);
+                if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let hwnd = identity.hwnd as HWND;
+                if !repair_frame_drift(hwnd, &identity) {
+                    return;
+                }
+                // Re-verify the state that asked for the
+                // re-pin: cursor back inside / button held
+                // means the user is interacting again and
+                // the unpinned state must stay.
+                let visible = full_style(hwnd) & style_logic::WS_VISIBLE != 0;
+                let interacting = INTERACTION_UNPINNED.load(Ordering::SeqCst);
+                let cursor_inside = match (cursor_pos(), window_rect(hwnd)) {
+                    (Some((x, y)), Some(rect)) => style_logic::point_in_rect(
+                        x,
+                        y,
+                        rect.left,
+                        rect.top,
+                        rect.right,
+                        rect.bottom,
+                        2,
+                    ),
+                    _ => false,
+                };
+                if interacting && visible && (cursor_inside || left_button_down()) {
+                    away_since = None;
+                } else {
+                    INTERACTION_UNPINNED.store(false, Ordering::SeqCst);
+                    away_since = None;
+                    let pinned_now =
+                        pin_hwnd(hwnd, &identity, workerw, visible) && parent_is_workerw(hwnd);
+                    if pinned_now {
+                        was_pinned = true;
+                        layer_attempts = 0;
+                        layer_attempt_at = None;
+                        cached_workerw = None;
+                    } else if was_pinned {
+                        layer_attempts = layer_attempts.saturating_add(1);
+                        layer_attempt_at = Some(std::time::Instant::now());
+                    }
+                    // The re-parent itself can leave black
+                    // residue at the final rect; repaint it
+                    // once the widget is back in WorkerW.
+                    if let Some(rect) = last_rect.take() {
+                        invalidate_desktop_rect(rect);
+                    }
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -2864,8 +3283,21 @@ mod imp {
 
     /// Caller holds PIN_LOCK.
     fn reassert_locked(hwnd: HWND) {
-        if verify_widget(hwnd) {
-            reassert_styles(hwnd);
+        // Repair before verify for the registered widget:
+        // a framed widget fails strict identity, so the
+        // old verify-then-repair never reached the strip.
+        let registered = lock(&WIDGET_IDENTITY).clone();
+        match registered {
+            Some(identity) if identity.hwnd == hwnd as usize => {
+                if repair_frame_drift(hwnd, &identity) {
+                    reassert_styles(hwnd);
+                }
+            }
+            _ => {
+                if verify_widget(hwnd) {
+                    reassert_styles(hwnd);
+                }
+            }
         }
     }
 
@@ -3108,7 +3540,7 @@ mod imp {
                     return; // replaced while waiting for the lock
                 }
                 let hwnd = identity.hwnd as HWND;
-                if !identity_matches(hwnd, &identity) {
+                if !repair_frame_drift(hwnd, &identity) {
                     // Self-cancel before releasing the lock so
                     // no other watchdog action can also fire;
                     // the registry keeps the identity so
@@ -3129,7 +3561,7 @@ mod imp {
                     unpinned_failures = 0;
                     next_search_at = None;
                     reassert_styles(hwnd);
-                    if identity_matches(hwnd, &identity) {
+                    if repair_frame_drift(hwnd, &identity) {
                         Tick::Sleep
                     } else {
                         WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -3151,7 +3583,7 @@ mod imp {
                     unpinned_failures = 0;
                     next_search_at = None;
                     reassert_styles(hwnd);
-                    if identity_matches(hwnd, &identity) {
+                    if repair_frame_drift(hwnd, &identity) {
                         Tick::Sleep
                     } else {
                         WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -3162,7 +3594,7 @@ mod imp {
                     // identity/style tick, skip only the
                     // WorkerW search until it is due.
                     reassert_styles(hwnd);
-                    if identity_matches(hwnd, &identity) {
+                    if repair_frame_drift(hwnd, &identity) {
                         Tick::Sleep
                     } else {
                         WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -3196,7 +3628,7 @@ mod imp {
                             return;
                         }
                         let hwnd = identity.hwnd as HWND;
-                        if !identity_matches(hwnd, &identity) {
+                        if !repair_frame_drift(hwnd, &identity) {
                             WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
                             true
                         } else {
@@ -3222,7 +3654,7 @@ mod imp {
                             }
                             // Re-verify after the pin attempt:
                             // Explorer may have died during it.
-                            if identity_matches(hwnd, &identity) {
+                            if repair_frame_drift(hwnd, &identity) {
                                 false
                             } else {
                                 WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -3358,7 +3790,14 @@ mod imp {
         // never re-pin a handle whose registered identity no longer
         // matches (recycled after Explorer death). Style/ex-style
         // drift from tao hide/show does NOT fail this check.
-        if !fallback_alive(hwnd) {
+        // A framed registered widget is ours to repair,
+        // not a settings window to refuse: fallback_alive
+        // rejects settings-styled handles, so the repair
+        // gate (stamped token) is the alternative pass.
+        let framed_but_ours = lock(&WIDGET_IDENTITY).clone().is_some_and(|identity| {
+            identity.hwnd == hwnd as usize && identity_matches_for_frame_repair(hwnd, &identity)
+        });
+        if !fallback_alive(hwnd) && !framed_but_ours {
             refuse_pin_locked(on_dead, "window dead, foreign, or settings-styled");
             return;
         }
@@ -3384,7 +3823,7 @@ mod imp {
         let mut needs_stamp = false;
         let mut identity = match registered {
             Some(identity) if identity.hwnd == hwnd as usize => {
-                if !identity_matches(hwnd, &identity) {
+                if !repair_frame_drift(hwnd, &identity) {
                     refuse_pin_locked(on_dead, "registered identity no longer matches handle");
                     return;
                 }
@@ -3426,7 +3865,7 @@ mod imp {
         // on_dead instead of abandoning a dead widget.
         *lock(&WIDGET_IDENTITY) = Some(identity.clone());
         pin_hwnd(hwnd, &identity, workerw, desired_visible);
-        if !identity_matches(hwnd, &identity) {
+        if !repair_frame_drift(hwnd, &identity) {
             refuse_pin_locked(on_dead, "window died during pin");
             return;
         }

@@ -72,31 +72,31 @@
           <p id="panel-message" class="message" role="status"></p>
         </div>
         <div class="card">
-          <label class="row"><span data-i18n="calcMethod">طريقة الحساب</span>
-            <select id="sel-calc-method"></select></label>
-          <label class="row"><span data-i18n="asrCalc">حساب العصر</span>
-            <select id="sel-asr-school">
+          <div class="row select-row"><span data-i18n="calcMethod">طريقة الحساب</span>
+            <select id="sel-calc-method" data-i18n-aria="calcMethod"></select></div>
+          <div class="row select-row"><span data-i18n="asrCalc">حساب العصر</span>
+            <select id="sel-asr-school" data-i18n-aria="asrCalc">
               <option value="0" data-i18n="asrStandard">القياسي (مصر)</option>
               <option value="1" data-i18n="asrHanafi">الحنفي</option>
-            </select></label>
-          <label class="row"><span data-i18n="dst">التوقيت الصيفي</span>
-            <select id="sel-dst-mode">
+            </select></div>
+          <div class="row select-row"><span data-i18n="dst">التوقيت الصيفي</span>
+            <select id="sel-dst-mode" data-i18n-aria="dst">
               <option value="auto" data-i18n="dstAuto">تلقائي</option>
               <option value="on" data-i18n="dstOn">مفعّل</option>
               <option value="off" data-i18n="dstOff">معطّل</option>
-            </select></label>
-          <label class="row"><span data-i18n="highLat">قاعدة خطوط العرض العالية</span>
-            <select id="sel-high-lat">
+            </select></div>
+          <div class="row select-row"><span data-i18n="highLat">قاعدة خطوط العرض العالية</span>
+            <select id="sel-high-lat" data-i18n-aria="highLat">
               <option value="angle" data-i18n="highLatAngle">حسب الزاوية</option>
               <option value="seventh" data-i18n="highLatSeventh">سبع الليل</option>
               <option value="middle" data-i18n="highLatMiddle">منتصف الليل</option>
-            </select></label>
-          <label class="row"><span data-i18n="hijriAdjust">تعديل التاريخ الهجري</span>
-            <select id="sel-hijri-adjust">
+            </select></div>
+          <div class="row select-row"><span data-i18n="hijriAdjust">تعديل التاريخ الهجري</span>
+            <select id="sel-hijri-adjust" data-i18n-aria="hijriAdjust">
               <option value="-1" data-i18n="hijriMinus">يوم أقل</option>
               <option value="0" data-i18n="hijriZero">بدون تعديل</option>
               <option value="1" data-i18n="hijriPlus">يوم أكثر</option>
-            </select></label>
+            </select></div>
         </div>
         <div class="card">
           <div class="card-title" data-i18n="offsets">تعديل يدوي بالدقائق</div>
@@ -118,8 +118,8 @@
             <label><input type="checkbox" data-adhan-prayer="maghrib"> <span data-prayer-name="maghrib">المغرب</span></label>
             <label><input type="checkbox" data-adhan-prayer="isha"> <span data-prayer-name="isha">العشاء</span></label>
           </div>
-          <label class="row"><span data-i18n="muezzin">المؤذن</span>
-            <select id="sel-muezzin"></select></label>
+          <div class="row select-row"><span data-i18n="muezzin">المؤذن</span>
+            <select id="sel-muezzin" data-i18n-aria="muezzin"></select></div>
           <label class="row"><span data-i18n="adhanVolume">مستوى صوت الأذان</span>
             <input id="rng-adhan-volume" type="range" min="0" max="100" step="1"></label>
           <button id="btn-preview-adhan" type="button" class="action ghost" data-i18n="previewAdhan">استماع للأذان</button>
@@ -137,20 +137,27 @@
       <section class="page" data-page="appearance">
         <h1 data-i18n="secAppearance">المظهر واللغة</h1>
         <div class="card">
-          <label class="row"><span data-i18n="language">لغة الواجهة</span>
-            <select id="sel-language"></select></label>
-          <label class="row"><span data-i18n="theme">المظهر</span>
-            <select id="sel-theme">
+          <div class="row select-row"><span data-i18n="language">لغة الواجهة</span>
+            <select id="sel-language" data-i18n-aria="language"></select></div>
+          <div class="row select-row"><span data-i18n="themeWidget">مظهر الودجت</span>
+            <select id="sel-theme" data-i18n-aria="themeWidget">
               <option value="dark" data-i18n="themeDark">داكن</option>
               <option value="light" data-i18n="themeLight">فاتح</option>
-            </select></label>
+              <option value="amoled" data-i18n="themeAmoled">أسود AMOLED</option>
+            </select></div>
+          <div class="row select-row"><span data-i18n="themeSettings">مظهر الإعدادات</span>
+            <select id="sel-settings-theme" data-i18n-aria="themeSettings">
+              <option value="dark" data-i18n="themeDark">داكن</option>
+              <option value="light" data-i18n="themeLight">فاتح</option>
+              <option value="amoled" data-i18n="themeAmoled">أسود AMOLED</option>
+            </select></div>
           <label class="row"><span data-i18n="fontSize">حجم الخط</span>
             <input id="rng-font-scale" type="range" min="85" max="130" step="1"></label>
         </div>
         <div class="card">
           <div class="card-title" data-i18n="windowSettings">النافذة والنظام</div>
-          <label class="row"><span data-i18n="monitor">الشاشة</span>
-            <select id="sel-monitor"></select></label>
+          <div class="row select-row"><span data-i18n="monitor">الشاشة</span>
+            <select id="sel-monitor" data-i18n-aria="monitor"></select></div>
           <label class="row"><span data-i18n="autostart">التشغيل مع بدء النظام</span>
             <input id="chk-autostart" type="checkbox"></label>
           <label class="row"><span data-i18n="trayIcon">إظهار أيقونة الشريط</span>
@@ -162,12 +169,12 @@
       <section class="page" data-page="ramadan">
         <h1 data-i18n="secRamadan">رمضان والتتبع</h1>
         <div class="card">
-          <label class="row"><span data-i18n="ramadanMode">وضع رمضان</span>
-            <select id="sel-ramadan-mode">
+          <div class="row select-row"><span data-i18n="ramadanMode">وضع رمضان</span>
+            <select id="sel-ramadan-mode" data-i18n-aria="ramadanMode">
               <option value="auto" data-i18n="ramadanAuto">تلقائي</option>
               <option value="on" data-i18n="ramadanOn">مفعّل</option>
               <option value="off" data-i18n="ramadanOff">معطّل</option>
-            </select></label>
+            </select></div>
           <label class="row"><span data-i18n="ramadanReminder">تنبيه قبل الإفطار بربع ساعة</span>
             <input id="chk-ramadan-reminder" type="checkbox"></label>
         </div>

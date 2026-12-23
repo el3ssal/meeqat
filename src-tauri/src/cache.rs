@@ -231,16 +231,29 @@ pub fn is_placeholder_coords(latitude: f64, longitude: f64) -> bool {
 /// - A `Coords` location must carry the same coordinates as
 ///   `latitude`/`longitude` (validated), so fetch identity and the
 ///   local engine can never disagree about where the user is.
+/// - A `City` location may carry NO coordinates
+///   (`latitude`/`longitude` both `None`): Aladhan's city
+///   endpoints report only placeholder meta coordinates, so
+///   an ordinary searched city has no honest position for
+///   the local engine. The identity (city + country +
+///   confirmed timezone) is still durable here — times come
+///   from the cache/sync, and losing or expiring the cache
+///   must never revert the place to the Benha default or
+///   lose which city to re-fetch. Half a pair is invalid.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedLocation {
     /// Display label («موقعي الحالي», or the city label).
     pub name: String,
     /// Fetch/cache identity (city search or raw coordinates).
     pub location: Location,
-    /// Coordinates for the local astronomical engine (API meta for
-    /// a city, the geolocation fix for coords).
-    pub latitude: f64,
-    pub longitude: f64,
+    /// Coordinates for the local astronomical engine (the
+    /// geolocation fix for coords; known meta for a city).
+    /// Both `None` = durable city identity without a
+    /// position (see the type-level contract).
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
     /// IANA timezone of the location. Empty only while
     /// `timezone_provisional` (unknown offline; use device zone).
     #[serde(default)]
@@ -262,8 +275,8 @@ impl SavedLocation {
     pub fn new(
         name: String,
         location: Location,
-        latitude: f64,
-        longitude: f64,
+        latitude: Option<f64>,
+        longitude: Option<f64>,
         timezone: String,
         timezone_provisional: bool,
         country: Option<String>,
@@ -314,24 +327,68 @@ impl SavedLocation {
                 latitude,
                 longitude,
             },
-            latitude,
-            longitude,
+            Some(latitude),
+            Some(longitude),
             timezone,
             timezone_provisional,
             None,
         )
     }
 
+    /// Coordinates the local engine may compute with: the
+    /// stored pair, or Benha's known position for a Benha
+    /// identity without one (the one city whose position
+    /// is known a priori, mirroring the cache healing).
+    /// `None` for an ordinary city identity — its times
+    /// come from the cache/sync, never invented locally.
+    pub fn engine_coords(&self) -> Option<(f64, f64)> {
+        match (self.latitude, self.longitude) {
+            (Some(lat), Some(lng)) => Some((lat, lng)),
+            _ => match self.location.normalized() {
+                Location::City { city, country } if is_benha_identity(&city, &country) => {
+                    Some((30.4668, 31.1848))
+                }
+                _ => None,
+            },
+        }
+    }
+
     /// The confirmed location behind a valid cache (successful sync
     /// or city search): timezone/country are Aladhan-confirmed, so
-    /// `timezone_provisional` is false. `None` when the cache lacks
-    /// coordinates (legacy city cache) or fails validation.
+    /// `timezone_provisional` is false. A city cache without
+    /// coordinates (every ordinary city search: Aladhan meta
+    /// is placeholder-only) still yields the durable
+    /// identity-only record — returning `None` there used to
+    /// erase `saved_location` on every city sync, so cache
+    /// expiry/loss reverted the place to Benha. A poisoned
+    /// placeholder pair heals the same way. `None` only
+    /// when the record fails validation.
     pub fn from_cache(cache: &Cache) -> Option<Self> {
+        let (latitude, longitude) = match (cache.latitude, cache.longitude) {
+            (Some(lat), Some(lng))
+                if !(matches!(cache.location, Location::City { .. })
+                    && is_placeholder_coords(lat, lng)) =>
+            {
+                (Some(lat), Some(lng))
+            }
+            _ => match cache.location.normalized() {
+                // A coords cache's identity IS the position,
+                // even if the meta pair is missing/broken.
+                Location::Coords {
+                    latitude,
+                    longitude,
+                } => (Some(latitude), Some(longitude)),
+                Location::City { city, country } if is_benha_identity(&city, &country) => {
+                    (Some(30.4668), Some(31.1848))
+                }
+                Location::City { .. } => (None, None),
+            },
+        };
         Self::new(
             cache.location.label(),
             cache.location.clone(),
-            cache.latitude?,
-            cache.longitude?,
+            latitude,
+            longitude,
             cache.timezone.clone(),
             false,
             cache.country.clone(),
@@ -378,14 +435,30 @@ impl SavedLocation {
 
     pub fn validate(&self) -> Result<(), String> {
         let name = self.name.trim();
+        // Pair shape: both coordinates or neither, and
+        // neither only for a city identity (durable
+        // identity without a position). Half a pair, or a
+        // coords identity without its own pair, is broken.
+        let pair_ok = match (self.latitude, self.longitude) {
+            (Some(lat), Some(lng)) => {
+                lat.is_finite()
+                    && lng.is_finite()
+                    && (-90.0..=90.0).contains(&lat)
+                    && (-180.0..=180.0).contains(&lng)
+            }
+            (None, None) => matches!(self.location, Location::City { .. }),
+            _ => false,
+        };
         let coords_match = match &self.location {
             Location::Coords {
                 latitude,
                 longitude,
-            } => {
-                (latitude - self.latitude).abs() <= 1e-9
-                    && (longitude - self.longitude).abs() <= 1e-9
-            }
+            } => match (self.latitude, self.longitude) {
+                (Some(lat), Some(lng)) => {
+                    (latitude - lat).abs() <= 1e-9 && (longitude - lng).abs() <= 1e-9
+                }
+                _ => false,
+            },
             Location::City { .. } => true,
         };
         // A confirmed timezone must be a real IANA-shaped name; a
@@ -419,7 +492,15 @@ impl SavedLocation {
         // gazetteer, only the Benha default is known.
         let benha_coords_ok = match &self.location {
             Location::City { city, country } if is_benha_identity(city, country) => {
-                (self.latitude - 30.4668).abs() <= 0.5 && (self.longitude - 31.1848).abs() <= 0.5
+                match (self.latitude, self.longitude) {
+                    // Identity-only Benha is fine: the known
+                    // position is supplied by engine_coords.
+                    (None, None) => true,
+                    (Some(lat), Some(lng)) => {
+                        (lat - 30.4668).abs() <= 0.5 && (lng - 31.1848).abs() <= 0.5
+                    }
+                    _ => false,
+                }
             }
             _ => true,
         };
@@ -428,19 +509,21 @@ impl SavedLocation {
             && name.chars().count() <= 192
             && !has_unsafe_display_chars(name)
             && self.location.validate().is_ok()
-            && self.latitude.is_finite()
-            && self.longitude.is_finite()
-            && (-90.0..=90.0).contains(&self.latitude)
-            && (-180.0..=180.0).contains(&self.longitude)
+            && pair_ok
             && coords_match
             && benha_coords_ok
             // A city identity carrying Aladhan's placeholder
             // meta coordinates is the poisoned record older
-            // builds saved on every city search; dropping it
-            // lets the (correct) cached city days show while
-            // the next sync re-confirms without coordinates.
+            // builds saved on every city search. `validate`
+            // still refuses that exact shape (construction
+            // must never create it); the tolerant load /
+            // backup paths heal it to identity-only BEFORE
+            // construction (`normalized`,
+            // `parse_saved_location`, lib.rs backup import),
+            // keeping the city instead of dropping the place.
             && !(matches!(self.location, Location::City { .. })
-                && is_placeholder_coords(self.latitude, self.longitude))
+                && matches!((self.latitude, self.longitude),
+                    (Some(lat), Some(lng)) if is_placeholder_coords(lat, lng)))
             // Round 33, simple item 5: a confirmed zone of
             // another known country under a city identity
             // is the wrong-place record `normalized` drops
@@ -495,11 +578,25 @@ impl SavedLocation {
             }
             verified_country_for_timezone(self.country.as_deref(), &self.timezone)
         };
+        // Heal the poisoned placeholder pair to the
+        // identity-only shape instead of dropping the
+        // whole saved city on load (older builds saved it
+        // on every city search): name/timezone/country
+        // stay, the fake position goes.
+        let (latitude, longitude) = match (self.latitude, self.longitude) {
+            (Some(lat), Some(lng))
+                if matches!(self.location, Location::City { .. })
+                    && is_placeholder_coords(lat, lng) =>
+            {
+                (None, None)
+            }
+            pair => pair,
+        };
         Self::new(
             self.name,
             self.location,
-            self.latitude,
-            self.longitude,
+            latitude,
+            longitude,
             self.timezone,
             self.timezone_provisional,
             country,
@@ -646,9 +743,16 @@ pub struct Settings {
     /// Muezzin catalogue id (src/i18n.js MUEZZINS).
     #[serde(default = "default_muezzin")]
     pub muezzin: String,
-    /// Theme: "dark" (prototype exact, default) | "light".
+    /// Widget theme: "dark" (prototype exact, default) |
+    /// "light" | "amoled" (true black).
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Settings-window theme, independent of the widget
+    /// theme (same values). None in records from before
+    /// the split; `clean` migrates it to the widget
+    /// theme so the old single value becomes both.
+    #[serde(default)]
+    pub settings_theme: Option<String>,
     /// Font-size multiplier 0.85..=1.3, independent of window scale.
     #[serde(default = "default_scale")]
     pub font_scale: f64,
@@ -792,6 +896,9 @@ fn default_shortcut_stop() -> String {
     "Ctrl+Alt+S".to_string()
 }
 pub const LANGUAGES: &[&str] = &["ar", "en", "ur", "id", "tr", "fr"];
+
+/// Theme ids shared by widget + settings window.
+pub const THEMES: &[&str] = &["dark", "light", "amoled"];
 
 /// Aladhan method ids verified against api.aladhan.com/v1/methods
 /// (22 Dec 2026). 99 (custom) intentionally excluded.
@@ -1860,6 +1967,7 @@ impl Default for Settings {
             hijri_adjust: 0,
             muezzin: default_muezzin(),
             theme: default_theme(),
+            settings_theme: Some(default_theme()),
             font_scale: 1.0,
             ramadan_mode: default_ramadan_mode(),
             ramadan_reminder: false,
@@ -1995,9 +2103,18 @@ impl Settings {
         if !MUEZZIN_IDS.contains(&self.muezzin.as_str()) {
             self.muezzin = default_muezzin();
         }
-        if self.theme != "light" {
+        if !THEMES.contains(&self.theme.as_str()) {
             self.theme = default_theme();
         }
+        // Migration + whitelist: absent/invalid settings
+        // theme inherits the widget theme (old records
+        // keep their one chosen look in both windows).
+        self.settings_theme = Some(
+            self.settings_theme
+                .take()
+                .filter(|t| THEMES.contains(&t.as_str()))
+                .unwrap_or_else(|| self.theme.clone()),
+        );
         self.font_scale = if self.font_scale.is_finite() {
             self.font_scale.clamp(0.85, 1.3)
         } else {
@@ -2116,6 +2233,7 @@ pub fn parse_settings(raw: &str) -> Settings {
         },
         muezzin: string("muezzin").unwrap_or_else(default_muezzin),
         theme: string("theme").unwrap_or_else(default_theme),
+        settings_theme: string("settings_theme"),
         font_scale: get("font_scale")
             .and_then(|v| v.as_f64())
             .filter(|v| v.is_finite())
@@ -2141,7 +2259,11 @@ pub fn parse_settings(raw: &str) -> Settings {
 /// control characters) drops the whole saved location to `None`
 /// while every other setting survives. A missing `name` derives
 /// from the location label; a missing `timezone` is only acceptable
-/// with `timezone_provisional: true` (unknown offline).
+/// with `timezone_provisional: true` (unknown offline). A city
+/// identity with both coordinates absent/null is the durable
+/// identity-only shape and parses; the Aladhan placeholder pair
+/// on a city identity heals to that shape (older builds saved
+/// it on every city search) instead of dropping the place.
 fn parse_saved_location(raw: Option<&serde_json::Value>) -> Option<SavedLocation> {
     let obj = raw?.as_object()?;
     let location: Location = serde_json::from_value(obj.get("location")?.clone()).ok()?;
@@ -2163,11 +2285,28 @@ fn parse_saved_location(raw: Option<&serde_json::Value>) -> Option<SavedLocation
         Some(serde_json::Value::Bool(b)) => *b,
         Some(_) => return None,
     };
+    // Coordinate pair: both numbers, or both absent/null
+    // (identity-only city). A wrong-typed or lone half
+    // drops the record, never poses as absent.
+    let opt_coord = |key: &str| -> Option<Option<f64>> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Some(None),
+            Some(v) => v.as_f64().map(Some),
+        }
+    };
+    let (latitude, longitude) = match (opt_coord("latitude")?, opt_coord("longitude")?) {
+        (Some(lat), Some(lng))
+            if matches!(location, Location::City { .. }) && is_placeholder_coords(lat, lng) =>
+        {
+            (None, None)
+        }
+        pair => pair,
+    };
     SavedLocation::new(
         name,
         location,
-        obj.get("latitude")?.as_f64()?,
-        obj.get("longitude")?.as_f64()?,
+        latitude,
+        longitude,
         timezone,
         timezone_provisional,
         country,
@@ -4085,6 +4224,38 @@ mod tests {
     }
 
     #[test]
+    fn themes_amoled_and_settings_split_migration() {
+        // AMOLED is a real value for both windows.
+        let s = parse_settings(r#"{"theme":"amoled","settings_theme":"light"}"#);
+        assert_eq!(s.theme, "amoled");
+        assert_eq!(s.settings_theme.as_deref(), Some("light"));
+        // Pre-split record: old single theme becomes both.
+        let s = parse_settings(r#"{"theme":"light"}"#);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.settings_theme.as_deref(), Some("light"));
+        // Garbage falls back, pair stays consistent.
+        let s = parse_settings(r#"{"theme":"neon","settings_theme":42}"#);
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.settings_theme.as_deref(), Some("dark"));
+        let s = parse_settings(r#"{"theme":"amoled","settings_theme":"x"}"#);
+        assert_eq!(s.settings_theme.as_deref(), Some("amoled"));
+        // Backup: old envelope migrates, new keeps both.
+        let old =
+            parse_backup(r#"{"app":"meeqat","version":1,"settings":{"theme":"light"}}"#).unwrap();
+        assert_eq!(old.settings_theme.as_deref(), Some("light"));
+        let new = parse_backup(
+            r#"{"app":"meeqat","version":1,"settings":{"theme":"amoled","settings_theme":"dark"}}"#,
+        )
+        .unwrap();
+        assert_eq!(new.theme, "amoled");
+        assert_eq!(new.settings_theme.as_deref(), Some("dark"));
+        // Serialized form carries both (export mirror).
+        let json = serde_json::to_value(&new).unwrap();
+        assert_eq!(json["theme"], "amoled");
+        assert_eq!(json["settings_theme"], "dark");
+    }
+
+    #[test]
     fn settings_explicit_false_is_respected() {
         let s = parse_settings(r#"{"scale":1.0,"autostart":false,"tray_visible":false}"#);
         assert!(!s.autostart);
@@ -4824,7 +4995,7 @@ mod tests {
         // Clearing works; an invalid location is rejected loudly,
         // not silently dropped.
         let mut bad = loc.clone();
-        bad.latitude = 91.0;
+        bad.latitude = Some(91.0);
         assert_eq!(
             store.save_saved_location(Some(bad)),
             Err("invalid_saved_location".to_string())
@@ -4881,8 +5052,8 @@ mod tests {
                 latitude: 30.0,
                 longitude: 31.0
             },
-            40.0,
-            31.0,
+            Some(40.0),
+            Some(31.0),
             "Africa/Cairo".into(),
             true,
             None,
@@ -4911,7 +5082,7 @@ mod tests {
             r#"{"saved_location":{"name":"موقعي الحالي","location":{"kind":"coords","latitude":30.4668,"longitude":31.1848},"latitude":30.4668,"longitude":31.1848,"timezone":"Africa/Cairo","timezone_provisional":true}}"#,
         );
         let loc = s.saved_location.unwrap();
-        assert_eq!(loc.latitude, 30.4668);
+        assert_eq!(loc.latitude, Some(30.4668));
         assert!(loc.timezone_provisional);
         assert_eq!(loc.country, None);
     }
@@ -4939,11 +5110,86 @@ mod tests {
         assert_eq!(loc.name, "بنها، مصر");
         assert!(!loc.timezone_provisional);
         assert_eq!(loc.country.as_deref(), Some("Egypt"));
-        // Legacy cache without coordinates cannot become one.
-        let mut legacy = cache;
+        // Benha cache without coordinates: known position
+        // is restored, identity stays durable.
+        let mut legacy = cache.clone();
         legacy.latitude = None;
         legacy.longitude = None;
-        assert_eq!(SavedLocation::from_cache(&legacy), None);
+        let loc = SavedLocation::from_cache(&legacy).unwrap();
+        assert_eq!(loc.engine_coords(), Some((30.4668, 31.1848)));
+        // Ordinary city cache without coordinates (every
+        // real city search: Aladhan meta is placeholder
+        // only) becomes the durable identity-only record
+        // instead of erasing saved_location.
+        let mut alex = cache;
+        alex.location = Location::City {
+            city: "Alexandria".into(),
+            country: "Egypt".into(),
+        };
+        alex.latitude = None;
+        alex.longitude = None;
+        let loc = SavedLocation::from_cache(&alex).unwrap();
+        assert_eq!(loc.latitude, None);
+        assert_eq!(loc.longitude, None);
+        assert_eq!(loc.engine_coords(), None);
+        assert_eq!(loc.timezone, "Africa/Cairo");
+        assert!(!loc.timezone_provisional);
+        // Poisoned placeholder cache heals the same way.
+        alex.latitude = Some(8.8888888);
+        alex.longitude = Some(7.7777777);
+        let loc = SavedLocation::from_cache(&alex).unwrap();
+        assert_eq!(loc.latitude, None);
+        assert_eq!(loc.location.label(), "Alexandria، Egypt");
+    }
+
+    #[test]
+    fn saved_city_identity_only_and_placeholder_healing() {
+        // Identity-only city record round-trips through
+        // settings parse + clean + backup parse.
+        let raw = r#"{"saved_location":{"name":"Alexandria، Egypt","location":{"kind":"city","city":"Alexandria","country":"Egypt"},"latitude":null,"longitude":null,"timezone":"Africa/Cairo","timezone_provisional":false,"country":"Egypt"}}"#;
+        let saved = parse_settings(raw).saved_location.unwrap();
+        assert_eq!(saved.latitude, None);
+        assert_eq!(saved.engine_coords(), None);
+        let imported = parse_backup(
+            r#"{"app":"meeqat","version":1,"settings":{"saved_location":{"name":"Alexandria، Egypt","location":{"kind":"city","city":"Alexandria","country":"Egypt"},"latitude":null,"longitude":null,"timezone":"Africa/Cairo"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(imported.saved_location.unwrap().latitude, None);
+        // Placeholder pair on a saved city heals on load,
+        // keeping name/timezone; construction still
+        // refuses creating that shape directly.
+        let poisoned = r#"{"saved_location":{"name":"Alexandria، Egypt","location":{"kind":"city","city":"Alexandria","country":"Egypt"},"latitude":8.8888888,"longitude":7.7777777,"timezone":"Africa/Cairo"}}"#;
+        let healed = parse_settings(poisoned).saved_location.unwrap();
+        assert_eq!(healed.latitude, None);
+        assert_eq!(healed.name, "Alexandria، Egypt");
+        assert_eq!(healed.timezone, "Africa/Cairo");
+        assert!(SavedLocation::new(
+            "Alexandria، Egypt".into(),
+            Location::City {
+                city: "Alexandria".into(),
+                country: "Egypt".into()
+            },
+            Some(8.8888888),
+            Some(7.7777777),
+            "Africa/Cairo".into(),
+            false,
+            None,
+        )
+        .is_err());
+        // Half a pair and coords-identity-without-pair are
+        // broken records, never identity-only.
+        for bad in [
+            r#"{"saved_location":{"name":"x","location":{"kind":"city","city":"Alexandria","country":"Egypt"},"latitude":31.2,"timezone":"Africa/Cairo"}}"#,
+            r#"{"saved_location":{"name":"x","location":{"kind":"coords","latitude":31.2,"longitude":29.9},"latitude":null,"longitude":null,"timezone":"Africa/Cairo"}}"#,
+            r#"{"saved_location":{"name":"x","location":{"kind":"city","city":"Alexandria","country":"Egypt"},"latitude":"31.2","longitude":29.9,"timezone":"Africa/Cairo"}}"#,
+        ] {
+            assert_eq!(parse_settings(bad).saved_location, None, "{bad}");
+        }
+        // Coords identity at exactly the placeholder point
+        // is the user's own fix and stays legitimate.
+        let fix =
+            SavedLocation::from_coords(8.8888888, 7.7777777, "Africa/Lagos".into(), true).unwrap();
+        assert_eq!(fix.engine_coords(), Some((8.8888888, 7.7777777)));
     }
 
     #[test]
@@ -5001,8 +5247,8 @@ mod tests {
                         latitude: 30.0,
                         longitude: 31.0
                     },
-                    30.0,
-                    31.0,
+                    Some(30.0),
+                    Some(31.0),
                     "Africa/Cairo".into(),
                     true,
                     None,
@@ -5037,8 +5283,8 @@ mod tests {
                 latitude: 30.0,
                 longitude: 31.0
             },
-            30.0,
-            31.0,
+            Some(30.0),
+            Some(31.0),
             "Africa/Cairo".into(),
             true,
             Some("Egypt\u{202E}".into()),
@@ -5144,8 +5390,8 @@ mod tests {
         let saved = SavedLocation::new(
             "  New   York  ".into(),
             spaced,
-            40.71,
-            -74.0,
+            Some(40.71),
+            Some(-74.0),
             "America/New_York".into(),
             false,
             Some(" United   States ".into()),
@@ -6903,8 +7149,8 @@ mod tests {
             SavedLocation::new(
                 location.label(),
                 location,
-                lat,
-                lng,
+                Some(lat),
+                Some(lng),
                 "Africa/Cairo".to_string(),
                 provisional,
                 Some(country.to_string()),
@@ -6953,8 +7199,8 @@ mod tests {
                 city: "بنها".to_string(),
                 country: "مصر".to_string(),
             },
-            latitude: aswan.0,
-            longitude: aswan.1,
+            latitude: Some(aswan.0),
+            longitude: Some(aswan.1),
             timezone: "Africa/Cairo".to_string(),
             timezone_provisional: false,
             country: Some("مصر".to_string()),
@@ -6968,7 +7214,10 @@ mod tests {
         assert!(cleaned.saved_location.is_none(), "planted clean");
         // Benha + its own coordinates: accepted everywhere.
         let saved = city_saved("بنها", "مصر", benha.0, benha.1, false).unwrap();
-        assert_eq!((saved.latitude, saved.longitude), benha);
+        assert_eq!(
+            (saved.latitude, saved.longitude),
+            (Some(benha.0), Some(benha.1))
+        );
         assert_eq!(saved.location.label(), "بنها، مصر");
         assert!(backup_saved("بنها", "مصر", benha.0, benha.1, false).is_some());
         // The ±0.5° bound mirrors the cache guard exactly:
@@ -7068,8 +7317,8 @@ mod tests {
                 SavedLocation::new(
                     location.label(),
                     location,
-                    lat,
-                    lng,
+                    Some(lat),
+                    Some(lng),
                     timezone.to_string(),
                     provisional,
                     Some(country.to_string()),
@@ -7168,8 +7417,8 @@ mod tests {
                 city: "بنها".to_string(),
                 country: "مصر".to_string(),
             },
-            latitude: benha.0,
-            longitude: benha.1,
+            latitude: Some(benha.0),
+            longitude: Some(benha.1),
             timezone: "Asia/Riyadh".to_string(),
             timezone_provisional: false,
             country: Some("مصر".to_string()),

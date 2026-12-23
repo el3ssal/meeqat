@@ -86,7 +86,8 @@
       adhan_volume: 0.8, prayer_notification_enabled: true, dst_mode: 'auto',
       calc_method: null, language: 'ar',
       offsets: { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
-      hijri_adjust: 0, muezzin: 'default', theme: 'dark', font_scale: 1,
+      hijri_adjust: 0, muezzin: 'default', theme: 'dark',
+      settings_theme: 'dark', font_scale: 1,
       ramadan_mode: 'auto', ramadan_reminder: false, high_lat_rule: 'angle',
       shortcut_toggle: 'Ctrl+Alt+M', shortcut_stop: 'Ctrl+Alt+S',
       shortcut_error: null, ramadan_reminder_error: null,
@@ -102,6 +103,7 @@
    'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
    'btn-stop-adhan', 'btn-preview-adhan', 'chk-prayer-notification', 'sel-dst-mode',
    'sel-language', 'sel-calc-method', 'sel-muezzin', 'sel-theme',
+   'sel-settings-theme',
    'rng-font-scale', 'sel-hijri-adjust', 'offset-rows', 'btn-reset-offsets',
    'sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat',
    'input-shortcut-toggle', 'input-shortcut-stop', 'shortcut-error',
@@ -238,7 +240,7 @@
   // overwritten and then saved in its overwritten form.
   var GROUP_FIELDS = {
     ui: ['language', 'offsets', 'hijri_adjust', 'muezzin', 'theme',
-      'font_scale'],
+      'settings_theme', 'font_scale'],
     alert: ['adhan_enabled', 'adhan_prayers', 'adhan_volume',
       'prayer_notification_enabled', 'dst_mode'],
     feature: ['ramadan_mode', 'ramadan_reminder', 'high_lat_rule',
@@ -874,7 +876,10 @@
     if (n.location_kind) {
       state.locationKind = n.location_kind;
     } else if (found && !state.locationLabel
-        && state.latitude !== null && state.longitude !== null) {
+        && state.latitude !== null && state.longitude !== null
+        && !(S.isPlaceholderCoords
+          && S.isPlaceholderCoords(state.latitude,
+            state.longitude))) {
       // Round 25 small 1: a complete pair with no label and
       // no kind is a coords fix — including a pair completed
       // by successive alias payloads (lat, then lng), and an
@@ -889,6 +894,21 @@
       // field as soon as Rust sends it.
       state.locationKind = CURRENT_PLACE_LABELS.indexOf(state.locationLabel) >= 0
         ? 'coords' : 'city';
+    }
+    // Placeholder pair guard (settings.js
+    // isPlaceholderCoords): normalizeSettings drops the
+    // fake Aladhan pair inside one payload, but a lone
+    // half can complete it against the half already in
+    // state on the alias/nested shape. On anything but a
+    // proven coords identity both halves clear; the city
+    // label/timezone absorbed above stay, and `found`
+    // (label-based) is unaffected.
+    if (state.locationKind !== 'coords'
+        && S.isPlaceholderCoords
+        && S.isPlaceholderCoords(state.latitude, state.longitude)) {
+      state.latitude = null;
+      state.longitude = null;
+      if (!state.locationLabel) found = false;
     }
     if (typeof payload.scale === 'number') state.scale = payload.scale;
     if (found) {
@@ -1003,7 +1023,8 @@
       dst_mode: n.dst_mode, calc_method: n.calc_method,
       language: n.language, offsets: n.offsets,
       hijri_adjust: n.hijri_adjust, muezzin: n.muezzin,
-      theme: n.theme, font_scale: n.font_scale,
+      theme: n.theme, settings_theme: n.settings_theme,
+      font_scale: n.font_scale,
       ramadan_mode: n.ramadan_mode, ramadan_reminder: n.ramadan_reminder,
       high_lat_rule: n.high_lat_rule, shortcut_toggle: n.shortcut_toggle,
       shortcut_stop: n.shortcut_stop, shortcut_error: n.shortcut_error,
@@ -1077,6 +1098,7 @@
       el['sel-language'].value = s.language;
       el['sel-muezzin'].value = s.muezzin;
       el['sel-theme'].value = s.theme;
+      el['sel-settings-theme'].value = s.settings_theme;
       if (!sliderDragging.font) {
         el['rng-font-scale'].value = String(Math.round(s.font_scale * 100));
       }
@@ -1594,7 +1616,7 @@
     document.documentElement.lang = l;
     var meta = I.LANGS.filter(function (x) { return x.id === l; })[0];
     document.documentElement.dir = meta ? meta.dir : 'rtl';
-    document.body.dataset.theme = state.shell.theme;
+    document.body.dataset.theme = state.shell.settings_theme;
     // Font-size setting reflects in this window too (CSS scales
     // font sizes by --font-scale; 1 = the approved look exactly).
     document.documentElement.style.setProperty(
@@ -1690,7 +1712,9 @@
     return trackSave(invoke('set_ui_settings', {
       language: state.shell.language, offsets: state.shell.offsets,
       hijriAdjust: state.shell.hijri_adjust, muezzin: state.shell.muezzin,
-      theme: state.shell.theme, fontScale: state.shell.font_scale
+      theme: state.shell.theme,
+      settingsTheme: state.shell.settings_theme,
+      fontScale: state.shell.font_scale
     }).then(function (shell) {
       applyShellFromSave(seq, shell, 'ui', gen);
       clearSaveAnswered(sections);
@@ -3006,7 +3030,16 @@
     });
     el['btn-stop-adhan'].addEventListener('click', function () {
       stopAdhanPreview();
-      if (invoke) invoke('stop_adhan').catch(function () {});
+      if (!invoke) return;
+      invoke('stop_adhan').then(function () {
+        clearSectionMessageIf('adhan', ['stopAdhanFailed']);
+      }).catch(function () {
+        // Never silent: if Rust refused/failed, the adhan
+        // may keep sounding and the user must see that the
+        // stop did not land (section message, dismissible,
+        // cleared by a later successful stop).
+        setSectionMessageKey('adhan', 'stopAdhanFailed');
+      });
     });
     el['btn-preview-adhan'].addEventListener('click', function () {
       if (audio && !audio.paused) { stopAdhanPreview(); return; }
@@ -3205,7 +3238,16 @@
     });
     el['sel-theme'].addEventListener('change', function () {
       markDirty('ui');
-      state.shell.theme = el['sel-theme'].value === 'light' ? 'light' : 'dark';
+      state.shell.theme = ['dark', 'light', 'amoled']
+        .indexOf(el['sel-theme'].value) >= 0
+        ? el['sel-theme'].value : 'dark';
+      saveUiSettings('appearance');
+    });
+    el['sel-settings-theme'].addEventListener('change', function () {
+      markDirty('ui');
+      state.shell.settings_theme = ['dark', 'light', 'amoled']
+        .indexOf(el['sel-settings-theme'].value) >= 0
+        ? el['sel-settings-theme'].value : 'dark';
       applyLanguage(); saveUiSettings('appearance');
     });
     el['sel-muezzin'].addEventListener('change', function () {
@@ -3588,7 +3630,7 @@
                 + ' · ' + sum.language
                 + ' · ' + (sum.calc_method === null ? 'auto' : sum.calc_method)
                 + '/' + sum.asr_school
-                + ' · ' + sum.theme
+                + ' · ' + sum.theme + '/' + sum.settings_theme
                 + ' · tracking ' + sum.tracking_days + 'd'
                 + (offsets ? ' · ' + offsets : '')
                 + ']';
@@ -3838,7 +3880,13 @@
           JSON.parse(localStorage.getItem('meeqat-settings') || '{}'));
         Object.assign(state.shell, saved);
         if (params.get('lang')) state.shell.language = params.get('lang');
-        if (params.get('theme')) state.shell.theme = params.get('theme');
+        if (params.get('theme')) {
+          state.shell.theme = params.get('theme');
+          state.shell.settings_theme = params.get('theme');
+        }
+        if (params.get('settings_theme')) {
+          state.shell.settings_theme = params.get('settings_theme');
+        }
         if (params.get('tracking') === '1') state.shell.tracking_enabled = true;
       } catch (e) { /* ignore */ }
       applyShell(state.shell);

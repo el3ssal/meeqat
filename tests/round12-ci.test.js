@@ -968,7 +968,8 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "check-passed-${{ matrix.platform }}",
         "path": "package.json",
-        "retention-days": 1
+        "retention-days": 14,
+        "overwrite": true
       }
     }
   ],
@@ -1047,6 +1048,7 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "meeqat-windows-portable",
         "retention-days": 14,
+        "overwrite": true,
         "path": "src-tauri/target/release/meeqat.exe",
         "if-no-files-found": "error"
       }
@@ -1058,6 +1060,7 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "meeqat-windows-nsis",
         "retention-days": 14,
+        "overwrite": true,
         "path": "src-tauri/target/release/bundle/nsis/*.exe",
         "if-no-files-found": "error"
       }
@@ -1069,6 +1072,7 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "meeqat-linux",
         "retention-days": 14,
+        "overwrite": true,
         "path": "src-tauri/target/release/bundle/appimage/*.AppImage\nsrc-tauri/target/release/bundle/deb/*.deb\n",
         "if-no-files-found": "error"
       }
@@ -1085,6 +1089,7 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "meeqat-macos",
         "retention-days": 14,
+        "overwrite": true,
         "path": "src-tauri/target/release/bundle/dmg/*.dmg\nsrc-tauri/target/release/bundle/macos/*.app.tar.gz\n",
         "if-no-files-found": "error"
       }
@@ -1168,6 +1173,7 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "name": "meeqat-signed-release",
         "retention-days": 30,
+        "overwrite": true,
         "path": "release-assets/*",
         "if-no-files-found": "error"
       }
@@ -1347,6 +1353,10 @@ const ASSERT_FLOORS = {
     "asserts": 50,
     "tests": 11
   },
+  "placeholder-city.test.js": {
+    "asserts": 47,
+    "tests": 6
+  },
   "regression-2026-12-23-round2.test.js": {
     "asserts": 53,
     "tests": 10
@@ -1474,6 +1484,10 @@ const ASSERT_FLOORS = {
   "settings.test.js": {
     "asserts": 62,
     "tests": 8
+  },
+  "themes.test.js": {
+    "asserts": 25,
+    "tests": 6
   },
   "version.test.js": {
     "asserts": 9,

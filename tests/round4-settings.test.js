@@ -117,7 +117,7 @@ const IDS = ['panel-current-label', 'btn-current-location', 'input-city',
   'input-country', 'btn-search', 'panel-message', 'panel-shell-status',
   'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
   'btn-stop-adhan', 'btn-preview-adhan', 'chk-prayer-notification', 'sel-dst-mode',
-  'sel-language', 'sel-calc-method', 'sel-muezzin', 'sel-theme',
+  'sel-language', 'sel-calc-method', 'sel-muezzin', 'sel-theme', 'sel-settings-theme',
   'rng-font-scale', 'sel-hijri-adjust', 'offset-rows', 'btn-reset-offsets',
   'sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat',
   'input-shortcut-toggle', 'input-shortcut-stop', 'shortcut-error',
@@ -285,10 +285,14 @@ test('item 1: theme change during in-flight UI save is not clobbered or lost', a
   uiSave.resolve(shellPayload({ language: 'en', theme: 'dark' }));
   await tick();
   assert.equal(app.els['sel-theme'].value, 'light');
-  assert.equal(app.doc.body.dataset.theme, 'light');
+  // Widget theme and settings theme are independent:
+  // changing the widget theme must not repaint the
+  // settings window (its own theme stays dark here).
+  assert.equal(app.doc.body.dataset.theme, 'dark');
   app.advance(300); // pending save sends the surviving change
   const second = app.callsFor('set_ui_settings')[1];
   assert.equal(second.args.theme, 'light');
+  assert.equal(second.args.settingsTheme, 'dark');
   assert.equal(second.args.language, 'en');
   await tick();
   assert.equal(app.els['sel-theme'].value, 'light');

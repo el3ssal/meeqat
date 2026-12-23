@@ -34,6 +34,21 @@ body[data-theme="light"] {
   --menu-bg: #eef3f8;
   --pill-hover: #c9d6e6;
 }
+/* AMOLED: true black background/surfaces (pixels off),
+   same shape/geometry and coral accent. */
+body[data-theme="amoled"] {
+  --pill: #101010;
+  --coral: #f26d5b;
+  --grey: #8b95a3;
+  --ink: #ffffff;
+  --label: #b8c0ca;
+  --hairline: rgba(255,255,255,0.18);
+  --bg: #000000;
+  --surface: rgba(255,255,255,0.07);
+  --border: rgba(255,255,255,0.18);
+  --menu-bg: #0d0d0d;
+  --pill-hover: #1c1c1c;
+}
 /* IBM Plex Sans Arabic, embedded (Ahmed's decision 22 Dec 2026).
    Official source: google/fonts (ofl/ibmplexsansarabic), SIL OFL 1.1 —
    license in fonts/OFL.txt. Subset woff2 (Arabic + Latin + digits),

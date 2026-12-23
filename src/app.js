@@ -69,6 +69,10 @@
     // for a place whose zone is not actually known.
     timezoneUnknown: false,
     latitude: 30.4668, longitude: 31.1848, method: 5,
+    // 'city' | 'coords' once a payload proves it; decides
+    // whether the Aladhan placeholder pair could be the
+    // user's own fix (coords) or is fake meta (city/none).
+    locationKind: null,
     scale: 1,
     // Real autostart/tray state from Rust (dev path: local defaults).
     shell: { autostart: true, tray_visible: true, autostart_error: null, tray_error: null,
@@ -78,7 +82,8 @@
       adhan_volume: 0.8, prayer_notification_enabled: true, dst_mode: 'auto',
       calc_method: null, language: 'ar',
       offsets: { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
-      hijri_adjust: 0, muezzin: 'default', theme: 'dark', font_scale: 1,
+      hijri_adjust: 0, muezzin: 'default', theme: 'dark',
+      settings_theme: 'dark', font_scale: 1,
       ramadan_mode: 'auto', ramadan_reminder: false, high_lat_rule: 'angle',
       shortcut_toggle: 'Ctrl+Alt+M', shortcut_stop: 'Ctrl+Alt+S',
       shortcut_error: null, update_auto_check: true, version: '0.1.0', tracking_enabled: false,
@@ -125,6 +130,17 @@
       && latitude >= -90 && latitude <= 90
       && typeof longitude === 'number' && isFinite(longitude)
       && longitude >= -180 && longitude <= 180;
+  }
+  // Aladhan placeholder meta pair (settings.js
+  // isPlaceholderCoords, cache.rs is_placeholder_coords):
+  // on anything but a proven coords identity it is no
+  // position at all and must never reach the local
+  // engine, where it would win over the correct cached
+  // city days. Defence in depth — Rust cleans/heals it
+  // before any payload is built.
+  function isPlaceholderPair(latitude, longitude) {
+    return !!(S && S.isPlaceholderCoords
+      && S.isPlaceholderCoords(latitude, longitude));
   }
   var lastInstant = null;
 
@@ -956,6 +972,7 @@
           calc_method: state.shell.calc_method, language: state.shell.language,
           offsets: state.shell.offsets, hijri_adjust: state.shell.hijri_adjust,
           muezzin: state.shell.muezzin, theme: state.shell.theme,
+          settings_theme: state.shell.settings_theme,
           font_scale: state.shell.font_scale,
           ramadan_mode: state.shell.ramadan_mode,
           ramadan_reminder: state.shell.ramadan_reminder,
@@ -1189,7 +1206,8 @@
       dst_mode: n.dst_mode, calc_method: n.calc_method,
       language: n.language, offsets: n.offsets,
       hijri_adjust: hijriAdjust, muezzin: n.muezzin,
-      theme: n.theme, font_scale: n.font_scale,
+      theme: n.theme, settings_theme: n.settings_theme,
+      font_scale: n.font_scale,
       ramadan_mode: n.ramadan_mode, ramadan_reminder: n.ramadan_reminder,
       high_lat_rule: n.high_lat_rule, shortcut_toggle: n.shortcut_toggle,
       shortcut_stop: n.shortcut_stop, shortcut_error: n.shortcut_error,
@@ -1322,6 +1340,17 @@
       } catch (e) { /* keep current */ }
     }
     if (n.location_label) state.locationLabel = n.location_label;
+    if (n.location_kind) state.locationKind = n.location_kind;
+    // Half-pair completion guard: normalizeSettings drops
+    // a placeholder PAIR in the payload, but a lone half
+    // (latitude only) can complete the fake pair against
+    // the half already in state. Clear both halves; the
+    // label/timezone above stay.
+    if (state.locationKind !== 'coords'
+        && isPlaceholderPair(state.latitude, state.longitude)) {
+      state.latitude = null;
+      state.longitude = null;
+    }
     // A real location on the shell payload (round 15,
     // important 1; tightened round 16 suspect): only a
     // valid coordinate PAIR proves the place here — a
@@ -2582,7 +2611,16 @@
   // open_settings: centered, ~70% of the monitor, native
   // min/max/close, single instance — re-click focuses it).
   function openSettings() {
-    if (invoke) invoke('open_settings').catch(function () {});
+    if (!invoke) return;
+    invoke('open_settings').then(function () {
+      // A later success answers its own earlier failure.
+      clearStickyMessage('settingsOpenFailed', 'open-settings');
+    }).catch(function () {
+      // Never silent: the gear doing nothing with no
+      // message reads as a dead widget. Sticky pill +
+      // menu line, dismissed by click or a later success.
+      showStickyMessage('settingsOpenFailed', 'open-settings');
+    });
   }
 
   // ---- Update check (auto: only after shell state is known, so
@@ -2904,6 +2942,31 @@
       if (!generationGuard.accept(result.generation)) return false;
       if (seq !== undefined) loadGuard.accept(seq);
     } else if (seq !== undefined && !loadGuard.accept(seq)) return false;
+    // Placeholder pair guard: this payload bypasses
+    // normalizeSettings, so the fake Aladhan meta pair is
+    // refused here — pair-level, against the EFFECTIVE
+    // pair (a lone half completing it against state
+    // counts too), unless a coords identity proves it is
+    // the user's own fix. Label/timezone/days still apply;
+    // only the coordinates read as absent, so the cached
+    // city days show instead of another continent's local
+    // computation.
+    var resultKind = result.location_kind === 'coords'
+      || result.location_kind === 'city'
+      ? result.location_kind : state.locationKind;
+    var effectiveLat = result.latitude !== undefined
+      ? result.latitude : state.latitude;
+    var effectiveLng = result.longitude !== undefined
+      ? result.longitude : state.longitude;
+    if (resultKind !== 'coords'
+        && isPlaceholderPair(effectiveLat, effectiveLng)) {
+      result = Object.assign({}, result,
+        { latitude: null, longitude: null });
+    }
+    if (result.location_kind === 'coords'
+        || result.location_kind === 'city') {
+      state.locationKind = result.location_kind;
+    }
     if (result.location_label) state.locationLabel = result.location_label;
     if (result.timezone) {
       state.timezone = result.timezone;
@@ -3215,7 +3278,10 @@
         state.shell.offsets = saved.offsets;
         state.shell.hijri_adjust = saved.hijri_adjust;
         state.shell.muezzin = saved.muezzin;
-        state.shell.theme = params.get('theme') === 'light' ? 'light' : saved.theme;
+        state.shell.theme = ['dark', 'light', 'amoled']
+          .indexOf(params.get('theme')) >= 0
+          ? params.get('theme') : saved.theme;
+        state.shell.settings_theme = saved.settings_theme;
         state.shell.ramadan_mode = params.get('ramadan') === '1' ? 'on' : saved.ramadan_mode;
         state.shell.ramadan_reminder = saved.ramadan_reminder;
         state.shell.high_lat_rule = saved.high_lat_rule;
