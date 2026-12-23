@@ -283,7 +283,7 @@ jobs:
         if: matrix.platform == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf xvfb
       - name: Install frontend tooling (Tauri CLI only, from lockfile)
         # --ignore-scripts: the lockfile has no install scripts; keep
         # it that way so no dependency code runs at install time.
@@ -308,6 +308,37 @@ jobs:
         uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # v0
         with:
           args: ${{ matrix.args }}
+      # Self-test + UI test on the REAL built binary, per platform
+      # (Ahmed 23 Dec 2026, after the WebView2 Illegal-invocation
+      # settings-save defect passed every Linux test and only
+      # appeared on his PC). --self-test is headless: reference
+      # prayer calc, settings/cache/backup round-trips in an
+      # isolated temp dir, embedded adhan/font integrity.
+      # --ui-test opens the real Settings window, clicks the adhan
+      # checkbox through the debounced save path, and verifies the
+      # write landed on disk (isolated data dir, no network).
+      # Either failing fails the build BEFORE any artifact upload.
+      # Windows release is a GUI-subsystem exe, so the shell would
+      # not wait for it: Start-Process -Wait + explicit exit code.
+      - name: Self-test + UI test (Windows)
+        if: matrix.platform == 'windows-latest'
+        run: |
+          foreach ($mode in @('--self-test', '--ui-test')) {
+            $p = Start-Process -FilePath 'src-tauri/target/release/meeqat.exe' -ArgumentList $mode -Wait -PassThru -NoNewWindow
+            Write-Host "$mode exit code: $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          }
+      - name: Self-test + UI test (macOS)
+        if: matrix.platform == 'macos-latest'
+        run: |
+          bin="$(ls -d src-tauri/target/release/bundle/macos/*.app)/Contents/MacOS/meeqat"
+          "$bin" --self-test
+          "$bin" --ui-test
+      - name: Self-test + UI test (Linux)
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          xvfb-run -a src-tauri/target/release/meeqat --self-test
+          xvfb-run -a src-tauri/target/release/meeqat --ui-test
       - name: Upload portable exe (Windows)
         if: matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
