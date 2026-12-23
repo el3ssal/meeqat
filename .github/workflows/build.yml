@@ -247,10 +247,32 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --locked
+      # Per-platform pass marker (Ahmed, 23 Dec 2026): the
+      # build matrix below must not wait for ALL check legs —
+      # a macOS leg cancelled for runner capacity used to skip
+      # the Windows/Linux builds too. Each leg that reaches
+      # here (every check step passed) uploads its own marker;
+      # each build leg requires only its own platform's marker.
+      - name: Upload check pass marker
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: check-passed-${{ matrix.platform }}
+          path: package.json
+          retention-days: 1
 
   build:
     name: Build (${{ matrix.platform }})
     needs: check
+    # Run even when a check leg failed/was cancelled, so one
+    # platform's red or capacity-cancelled check cannot skip
+    # the other platforms' builds; the gate step below stops
+    # only the leg whose own platform check did not pass.
+    # !cancelled() still honours a whole-run cancellation.
+    # On a release tag this stays safe: sign needs the whole
+    # build matrix, so a missing platform fails its build leg
+    # at the gate and sign/publish never run — no incomplete
+    # release is published silently.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -265,6 +287,16 @@ jobs:
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     steps:
+      # Per-platform gate: this leg builds only if ITS OWN
+      # platform's check leg passed and uploaded the marker.
+      # If this platform's check leg failed or was cancelled
+      # (e.g. macOS runner capacity), no marker exists and
+      # this download fails, stopping only this leg.
+      - name: Download check pass marker (own platform gate)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: check-passed-${{ matrix.platform }}
+          path: .check-gate
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Never leave the job token in .git/config while
