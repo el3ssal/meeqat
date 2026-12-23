@@ -488,6 +488,7 @@ mod style_logic {
     pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
     pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
     pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+    pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 
     /// Style bits that distinguish the frameless widget from the
     /// decorated settings window. `WS_CHILD`/`WS_POPUP`/
@@ -608,7 +609,16 @@ mod style_logic {
         WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
 
     pub fn repaired_styles(style: u32, exstyle: u32, parent_is_workerw: bool) -> (u32, u32) {
-        let exstyle = (exstyle | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW & !WS_EX_TOPMOST;
+        // WS_EX_LAYERED must STAY (and be asserted): on
+        // Windows 11 24H2+ raised desktop, a WorkerW/Progman
+        // child that is not layered renders solid black,
+        // especially a WebView2/DirectComposition surface
+        // behind the icons (Ahmed's device tests 23-24 Dec
+        // 2026 + community reports). Layered with explicit
+        // alpha=255 (assert_layered_alpha) is the rendering
+        // contract; tao drift must never drop it.
+        let exstyle =
+            (exstyle | WS_EX_TOOLWINDOW | WS_EX_LAYERED) & !WS_EX_APPWINDOW & !WS_EX_TOPMOST;
         let style = style & !FRAME_BITS;
         let style = if parent_is_workerw {
             (style & !WS_POPUP) | WS_CHILD
@@ -624,6 +634,44 @@ mod style_logic {
     pub fn unpinned_styles(style: u32, exstyle: u32) -> (u32, u32) {
         let (style, exstyle) = repaired_styles(style, exstyle, false);
         ((style & !WS_CHILD) | WS_POPUP, exstyle)
+    }
+
+    /// Rounded-region ellipse for the opaque Windows widget:
+    /// CSS border-radius is 30u where u = 1.5714px at the
+    /// 880px base width, so radius = width * 30*1.5714/880.
+    /// CreateRoundRectRgn takes the ellipse WIDTH/HEIGHT
+    /// (2*radius). Pure, unit-tested off Windows.
+    /// Desktop topology selection (Win10 + Win11 both
+    /// supported): classic WorkerW sibling behind the
+    /// DefView host wins when present (Win10 / early Win11);
+    /// otherwise the Progman-child WorkerW (Win11 24H2+
+    /// raised desktop). Pure mirror of find_existing_workerw
+    /// order, unit-tested.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DesktopTopology {
+        ClassicSibling,
+        RaisedProgmanChild,
+        None,
+    }
+
+    pub fn select_topology(
+        classic_sibling_found: bool,
+        progman_child_found: bool,
+    ) -> DesktopTopology {
+        if classic_sibling_found {
+            DesktopTopology::ClassicSibling
+        } else if progman_child_found {
+            DesktopTopology::RaisedProgmanChild
+        } else {
+            DesktopTopology::None
+        }
+    }
+
+    pub fn rounded_region_ellipse(width: i32, height: i32) -> (i32, i32) {
+        let w = width.max(1) as f64;
+        let diameter = (w * 2.0 * 30.0 * 1.5714 / 880.0).round() as i32;
+        let d = diameter.clamp(2, height.max(2));
+        (d, d)
     }
 
     /// Is (x, y) inside the rect expanded by `margin` on every
@@ -1405,15 +1453,39 @@ mod style_logic {
             // tool-window.
             let (style, exstyle) = repaired_styles(WS_POPUP, WS_EX_APPWINDOW, true);
             assert_eq!(style, WS_CHILD);
-            assert_eq!(exstyle, WS_EX_TOOLWINDOW);
+            assert_eq!(exstyle, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
             // Already correct: unchanged (caller applies nothing).
             assert_eq!(
-                repaired_styles(WS_CHILD, WS_EX_TOOLWINDOW, true),
-                (WS_CHILD, WS_EX_TOOLWINDOW)
+                repaired_styles(WS_CHILD, WS_EX_TOOLWINDOW | WS_EX_LAYERED, true),
+                (WS_CHILD, WS_EX_TOOLWINDOW | WS_EX_LAYERED)
             );
             // Topmost cleared too.
             let (_, exstyle) = repaired_styles(WS_CHILD, WS_EX_TOOLWINDOW | WS_EX_TOPMOST, true);
-            assert_eq!(exstyle, WS_EX_TOOLWINDOW);
+            assert_eq!(exstyle, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+        }
+
+        #[test]
+        fn layered_always_asserted_and_region_matches_css_radius() {
+            // Win11 raised desktop: non-layered WorkerW child
+            // renders solid black. Both repairs assert layered.
+            let (_, ex) = repaired_styles(WS_POPUP, 0, true);
+            assert_ne!(ex & WS_EX_LAYERED, 0);
+            let (_, ex) = unpinned_styles(WS_CHILD, 0);
+            assert_ne!(ex & WS_EX_LAYERED, 0);
+            // CSS radius 30u, u=1.5714 at 880 base: ellipse
+            // diameter = 2*30*1.5714 = 94.284 -> 94.
+            assert_eq!(rounded_region_ellipse(880, 494), (94, 94));
+            assert_eq!(rounded_region_ellipse(308, 173), (33, 33));
+            assert_eq!(select_topology(true, true), DesktopTopology::ClassicSibling);
+            assert_eq!(
+                select_topology(true, false),
+                DesktopTopology::ClassicSibling
+            );
+            assert_eq!(
+                select_topology(false, true),
+                DesktopTopology::RaisedProgmanChild
+            );
+            assert_eq!(select_topology(false, false), DesktopTopology::None);
         }
 
         #[test]
@@ -1436,7 +1508,7 @@ mod style_logic {
         fn repair_unpinned_never_adds_child() {
             let (style, exstyle) = repaired_styles(WS_POPUP, 0, false);
             assert_eq!(style, WS_POPUP);
-            assert_eq!(exstyle, WS_EX_TOOLWINDOW);
+            assert_eq!(exstyle, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
         }
 
         #[test]
@@ -1670,8 +1742,8 @@ mod imp {
         SendMessageTimeoutW, SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
         GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-        WS_THICKFRAME, WS_VISIBLE,
+        WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+        WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
 
     // The pure logic mirrors these Win32 values so it can be
@@ -1687,6 +1759,7 @@ mod imp {
         assert!(style_logic::WS_EX_TOPMOST == WS_EX_TOPMOST);
         assert!(style_logic::WS_EX_TOOLWINDOW == WS_EX_TOOLWINDOW);
         assert!(style_logic::WS_EX_APPWINDOW == WS_EX_APPWINDOW);
+        assert!(style_logic::WS_EX_LAYERED == WS_EX_LAYERED);
         assert!(style_logic::WS_VISIBLE == WS_VISIBLE);
     };
 
@@ -1710,6 +1783,18 @@ mod imp {
         fn GetDesktopWindow() -> HWND;
         fn RedrawWindow(hwnd: HWND, rect: *const RECT, region: usize, flags: u32) -> i32;
         fn GetSystemMetrics(index: i32) -> i32;
+        // gdi32/user32 region exports, declared directly like
+        // above (Graphics_Gdi feature not enabled).
+        fn CreateRoundRectRgn(
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            ellipse_width: i32,
+            ellipse_height: i32,
+        ) -> usize;
+        fn SetWindowRgn(hwnd: HWND, region: usize, redraw: i32) -> i32;
+        fn SetLayeredWindowAttributes(hwnd: HWND, color_key: u32, alpha: u8, flags: u32) -> i32;
     }
     // Virtual-screen origin metrics (stable Win32 values).
     const SM_XVIRTUALSCREEN: i32 = 76;
@@ -2473,10 +2558,11 @@ mod imp {
         if progman.is_null() {
             return None; // Explorer not up (yet) — watchdog retries.
         }
-        // Two known parameter variants; the second is reported to be
-        // needed on some Windows 11 builds. Only sent when no
+        // (0xD, 1) first: on Windows 11 24H2+ raised desktop
+        // it is the variant that creates the correct WorkerW;
+        // (0, 0) is the legacy fallback. Only sent when no
         // WorkerW exists yet (first pin / Explorer restart).
-        for (wparam, lparam) in [(0usize, 0isize), (0xD, 1)] {
+        for (wparam, lparam) in [(0xDusize, 1isize), (0, 0)] {
             let mut result: usize = 0;
             unsafe {
                 SendMessageTimeoutW(
@@ -2621,6 +2707,57 @@ mod imp {
                 );
             }
         }
+        assert_layered_alpha(hwnd);
+        apply_rounded_region(hwnd);
+    }
+
+    /// The Win11 raised-desktop rendering contract: layered
+    /// child + explicit alpha=255. Without the attributes
+    /// call the WebView2 surface renders solid black behind
+    /// the icons / on hover transitions. Idempotent; called
+    /// from every style repair (pin, unpin, watchdog tick).
+    fn assert_layered_alpha(hwnd: HWND) {
+        const LWA_ALPHA: u32 = 0x2;
+        unsafe {
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        }
+    }
+
+    /// Clip the opaque widget to its rounded CSS shape.
+    /// Re-applied on every style repair (watchdog/interaction
+    /// cadence), so resize/scale/DPI changes re-clip within a
+    /// poll; SetWindowRgn takes ownership of the region.
+    /// Skipped when the size is unchanged since the last
+    /// apply, to avoid repaint churn every 50 ms.
+    fn apply_rounded_region(hwnd: HWND) {
+        static LAST: std::sync::Mutex<(isize, i32, i32)> = std::sync::Mutex::new((0, 0, 0));
+        unsafe {
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            {
+                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                if *last == (hwnd as isize, w, h) {
+                    return;
+                }
+                *last = (hwnd as isize, w, h);
+            }
+            let (ew, eh) = style_logic::rounded_region_ellipse(w, h);
+            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, ew, eh);
+            if region != 0 {
+                SetWindowRgn(hwnd, region, 1);
+            }
+        }
     }
 
     /// Restore original styles + position after a failed/aborted
@@ -2640,7 +2777,11 @@ mod imp {
             // widget is frameless in every state.
             let frameless = (orig_style as u32 & !style_logic::FRAME_BITS) as i32 as isize;
             SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_exstyle);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                orig_exstyle | (style_logic::WS_EX_LAYERED as i32 as isize),
+            );
             SetWindowPos(
                 hwnd,
                 HWND_BOTTOM,
