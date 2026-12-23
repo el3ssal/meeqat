@@ -9833,6 +9833,21 @@ fn set_widget_visible(app: &tauri::AppHandle, visible: bool) {
 fn show_window(app: &tauri::AppHandle) {
     match app.get_webview_window("main") {
         Some(window) if desktop::window_alive(&window) => {
+            // Already visible and not minimized (the common
+            // second-launch-from-Start case): the full show
+            // sequence below — unminimize, show, set_focus —
+            // makes tao rewrite the pinned child's styles on
+            // every call, and the watchdog/interaction repair
+            // then fights it, so the widget flickers in and out
+            // for seconds (Ahmed's device test, 23 Dec 2026).
+            // A visible widget needs none of it: re-assert
+            // styles and record visibility only.
+            if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
+                desktop::ensure_window_on_screen(&window);
+                desktop::reassert_widget_styles(&window);
+                set_widget_visible(app, true);
+                return;
+            }
             // Re-assert always-on-bottom on every explicit show:
             // the fallback (unpinned) path could otherwise leave
             // the widget floating above apps (audit round 2, 15).
@@ -11248,6 +11263,27 @@ mod tests {
         assert_eq!(count, 1, "generate_context! must expand exactly once");
         assert!(production.contains("pub(crate) fn app_context()"));
         assert!(selftest.contains("crate::app_context()"));
+    }
+
+    #[test]
+    fn show_window_visible_widget_skips_flicker_sequence() {
+        // Ahmed's device test (23 Dec 2026): second launch from
+        // Start while the widget was visible flickered it in and
+        // out — show_window ran unminimize/show/set_focus on an
+        // already-visible pinned child and style repair fought
+        // it. The visible-and-not-minimized guard must return
+        // before any of those calls. Needs a live window to
+        // exercise, so ordering in source is the pin.
+        let src = normalized_source(include_str!("lib.rs"));
+        let start = src.find("fn show_window(").unwrap();
+        let segment = &src[start..(start + 4000).min(src.len())];
+        let guard = segment.find("window.is_visible()").unwrap();
+        let early_return = segment.find("return;").unwrap();
+        let unminimize = segment.find("window.unminimize()").unwrap();
+        let focus = segment.find("window.set_focus()").unwrap();
+        assert!(guard < early_return, "visible guard returns early");
+        assert!(early_return < unminimize, "guard before unminimize");
+        assert!(early_return < focus, "guard before set_focus");
     }
 
     #[test]
