@@ -117,7 +117,7 @@ class El {
 const IDS = ['panel-current-label', 'btn-current-location', 'input-city',
   'input-country', 'btn-search', 'panel-message', 'panel-shell-status',
   'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
-  'btn-stop-adhan', 'chk-prayer-notification', 'sel-dst-mode',
+  'btn-stop-adhan', 'btn-preview-adhan', 'chk-prayer-notification', 'sel-dst-mode',
   'sel-language', 'sel-calc-method', 'sel-muezzin', 'sel-theme',
   'rng-font-scale', 'sel-hijri-adjust', 'offset-rows', 'btn-reset-offsets',
   'sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat',

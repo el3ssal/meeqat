@@ -348,3 +348,29 @@ test('Moonsighting one-seventh substitution also at southern high latitude', () 
     assert.notEqual(day[k], null, k);
   }
 });
+
+test('device 23 Dec: debounce default timers never extract natives (Illegal invocation)', async () => {
+  // WebView2/Chrome throw when extracted setTimeout is called as a
+  // method of a plain object; Node tolerates it, so pin the source
+  // shape AND run the default-timer path for real.
+  const settings = src('settings.js');
+  assert.ok(!settings.includes('{ set: setTimeout, clear: clearTimeout }'));
+  const calls = [];
+  const debounced = S.debounce((v) => calls.push(v), 5);
+  debounced(1); debounced(2);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(calls, [2]);
+});
+
+test('device 23 Dec: adhan preview button wired, six languages', () => {
+  const html = src('settings.html');
+  const app = src('settings-app.js');
+  assert.ok(html.includes('id="btn-preview-adhan"'));
+  assert.ok(app.includes("el['btn-preview-adhan'].addEventListener('click'"));
+  assert.ok(app.includes('audio.src = muezzin.regular'));
+  for (const lang of I.LANGS.map((x) => x.id)) {
+    assert.ok(I.STRINGS[lang].previewAdhan.trim().length > 0, lang);
+    assert.ok(I.STRINGS[lang].stopPreviewAdhan.trim().length > 0, lang);
+    assert.ok(I.STRINGS[lang].adhanPreviewFailed.trim().length > 0, lang);
+  }
+});
