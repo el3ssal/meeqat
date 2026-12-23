@@ -37,9 +37,10 @@
 //
 // Notes / conventions
 // - Sunrise/sunset use solar altitude -0.833° (refraction + semidiameter).
-// - Umm Al-Qura (4) Isha is Maghrib + 90 min. In Ramadan the authority
-//   uses 120 min; this module has no Hijri calendar, so it always uses
-//   90 — callers that know it is Ramadan must add the extra 30 min.
+// - Umm Al-Qura (4) Isha is Maghrib + 90 min, and Maghrib + 120 min
+//   in Ramadan. Pass opts.ramadan (or opts.isRamadan) true for a
+//   Ramadan date; the caller owns the Hijri calendar (logic.js
+//   hijriMonth + the user's ±1 adjustment) and passes it per date.
 //   Gulf (8) and Qatar (10) are likewise Maghrib + 90 min.
 // - Portugal (22): Maghrib = sunset + 3 min, Isha = Maghrib + 77 min.
 //   Jordan (23): Maghrib = sunset + 5 min, Isha by 18° angle.
@@ -58,6 +59,15 @@
 //   'seventh' = 1/7, 'middle' = 1/2. Night length is approximated from
 //   the same day's sunrise/sunset. Interval Isha (90/77 min) is never
 //   portion-capped. Times may wrap past midnight ('00:xx' Isha etc.).
+//   Angle Maghrib (Tehran/Jafari) is capped the same way, by its own
+//   angle's portion after sunset, so a sun that never reaches 4°/4.5°
+//   depression does not null the whole day; under 'seventh'/'middle'
+//   (where the raw portion would land Maghrib on top of Isha) it is
+//   placed between sunset and Isha in proportion to the two angles,
+//   so Maghrib always precedes Isha. Authority minute margins
+//   (`adjust`) are likewise capped where they would cross the
+//   neighbouring event (e.g. Moonsighting/Morocco Dhuhr +5 meeting
+//   Asr on a short high-latitude winter day).
 // - Polar day/night: no times are invented. Dhuhr (solar noon) is always
 //   returned; sunrise/maghrib are null when the sun never crosses the
 //   horizon altitude that day, Fajr/Isha/asr are returned only when the
@@ -275,7 +285,7 @@
     if (method.moonsighting) {
       if (sunrise !== null && sunset !== null) {
         var night = 1440 - (sunset - sunrise);
-        if (lat >= 55) { // committee's one-seventh substitution
+        if (Math.abs(lat) >= 55) { // committee's one-seventh substitution
           fajr = sunrise - night / 7;
           isha = sunset + night / 7;
         }
@@ -288,15 +298,31 @@
       // angle times (if the sun crosses 18°) stand, else null.
     } else if (sunrise !== null && sunset !== null) {
       var nightLen = 1440 - (sunset - sunrise);
-      var fajrPortion = rule === 'middle' ? 0.5
-        : rule === 'seventh' ? 1 / 7 : method.fajr / 60;
-      var fajrBound = sunrise - fajrPortion * nightLen;
+      var portion = function (angle) {
+        return rule === 'middle' ? 0.5
+          : rule === 'seventh' ? 1 / 7 : angle / 60;
+      };
+      var fajrBound = sunrise - portion(method.fajr) * nightLen;
       if (fajr === null || fajr < fajrBound) fajr = fajrBound;
       if (method.ishaMinutes === undefined) {
-        var ishaPortion = rule === 'middle' ? 0.5
-          : rule === 'seventh' ? 1 / 7 : method.isha / 60;
-        var ishaBound = sunset + ishaPortion * nightLen;
+        var ishaBound = sunset + portion(method.isha) * nightLen;
         if (isha === null || isha > ishaBound) isha = ishaBound;
+      }
+      if (method.maghribAngle !== undefined) {
+        // Tehran/Jafari Maghrib is itself an angle event: cap it by
+        // the same high-latitude rule (its own angle's portion), so
+        // Reykjavik/Fairbanks in June get a Maghrib instead of a
+        // null that discards the whole day, and Anchorage's raw
+        // 4.5° time no longer lands after the capped Isha.
+        var maghribBound = sunset + portion(method.maghribAngle) * nightLen;
+        if (maghrib === null || maghrib > maghribBound) maghrib = maghribBound;
+        if (isha !== null && maghrib >= isha) {
+          // 'seventh'/'middle' give Maghrib and Isha the same raw
+          // portion: keep Maghrib between sunset and Isha, split
+          // in proportion to the depression angles (4°/4.5° of 14°).
+          maghrib = sunset + (isha - sunset)
+            * (method.maghribAngle / method.isha);
+        }
       }
     }
 
@@ -306,12 +332,36 @@
     };
     // Interval Isha counts from the (pre-adjustment) Maghrib; Portugal's
     // Maghrib already includes its +3, so Isha = sunset + 3 + 77.
+    // Umm Al-Qura in Ramadan: Maghrib + 120 instead of + 90.
     if (method.ishaMinutes !== undefined) {
-      out.isha = maghrib === null ? null : maghrib + method.ishaMinutes;
+      var interval = method.ishaMinutes;
+      if (methodId === 4 && (opts.ramadan === true || opts.isRamadan === true)) {
+        interval = 120;
+      }
+      out.isha = maghrib === null ? null : maghrib + interval;
     }
     if (method.adjust) {
       KEYS.forEach(function (k) {
         if (out[k] !== null && method.adjust[k]) out[k] += method.adjust[k];
+      });
+      // A fixed margin must not cross the neighbouring event: on a
+      // short high-latitude winter day Dhuhr +5 (Moonsighting /
+      // Morocco) meets Asr, and Maghrib +5/+7 can meet a capped
+      // Isha. Cap the margin so the sequence stays ordered; the
+      // astronomical events themselves are never moved.
+      KEYS.forEach(function (k, i) {
+        if (out[k] === null || !method.adjust[k]) return;
+        var prev = i > 0 ? out[KEYS[i - 1]] : null;
+        var next = i < KEYS.length - 1 ? out[KEYS[i + 1]] : null;
+        // Compare at display (rounded-minute) precision: Dhuhr +5
+        // can sit a fraction of a minute before Asr yet round to
+        // the same HH:MM, which read as a broken day.
+        if (prev !== null && Math.round(out[k]) <= Math.round(prev)) {
+          out[k] = prev + 1;
+        }
+        if (next !== null && Math.round(out[k]) >= Math.round(next)) {
+          out[k] = next - 1;
+        }
       });
     }
     return out;

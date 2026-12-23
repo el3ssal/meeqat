@@ -4,28 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meeqat — الإعدادات</title>
+<!-- Error banner listener first, before the stylesheet: a CSS
+     load failure fires before any body-end script could hear
+     it (round-9 small 6). -->
+<script src="settings-error.js"></script>
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <!-- Separate large settings window (Ahmed, 22 Dec 2026): sidebar
        sections like the reference, content cards, non-modal — the
        widget keeps running behind it and changes apply live. -->
-  <div id="settings-error" hidden style="background:#5b2320;color:#fff;padding:14px 20px;font:16px sans-serif"></div>
-  <script>
-    // Error surfacing: never a silent white window. Inline + tiny so
-    // it runs even if every later script fails.
-    window.addEventListener('error', function (e) {
-      var b = document.getElementById('settings-error');
-      if (b) { b.hidden = false; b.textContent = 'حدث خطأ في نافذة الإعدادات: ' + (e.message || e.type); }
-    });
-  </script>
+  <!-- Error banner: never a silent white window. No inline script/
+       style (CSP script-src/style-src 'self' blocks both); styled by
+       .settings-error in settings.css. JS shows it by removing the
+       `hidden` attribute and setting textContent. -->
+  <div id="settings-error" class="settings-error" role="alert" tabindex="0" hidden></div>
   <div class="settings-shell">
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-name">ميقات</span>
+        <span class="brand-name" data-i18n="brandName">ميقات</span>
         <span class="brand-sub" data-i18n="settings">الإعدادات</span>
       </div>
-      <nav id="section-nav" aria-label="Settings sections">
+      <nav id="section-nav" aria-label="الإعدادات" data-i18n-aria="settings">
         <button type="button" data-section="location" class="active">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
           <span data-i18n="secLocation">الموقع والمواقيت</span>
@@ -63,7 +63,9 @@
           <div id="panel-current-label" class="current-label"></div>
           <button id="btn-current-location" type="button" class="action" data-i18n="currentLocation">◎ موقعي الحالي</button>
           <div class="search-row">
+            <label class="visually-hidden" for="input-city" data-i18n="city">المدينة</label>
             <input id="input-city" type="text" placeholder="المدينة" autocomplete="off">
+            <label class="visually-hidden" for="input-country" data-i18n="country">الدولة</label>
             <input id="input-country" type="text" placeholder="الدولة" autocomplete="off">
             <button id="btn-search" type="button" class="action" data-i18n="search">بحث</button>
           </div>
@@ -109,7 +111,7 @@
         <div class="card">
           <label class="row"><span data-i18n="adhanAtTime">الأذان عند دخول الوقت</span>
             <input id="chk-adhan" type="checkbox"></label>
-          <div class="row wrap" role="group" aria-label="أذان كل صلاة">
+          <div class="row wrap" role="group" aria-label="أذان كل صلاة" data-i18n-aria="adhanEachPrayer">
             <label><input type="checkbox" data-adhan-prayer="fajr"> <span data-i18n="fajrAdhan">الفجر (أذان الفجر)</span></label>
             <label><input type="checkbox" data-adhan-prayer="dhuhr"> <span data-prayer-name="dhuhr">الظهر</span></label>
             <label><input type="checkbox" data-adhan-prayer="asr"> <span data-prayer-name="asr">العصر</span></label>
@@ -119,7 +121,7 @@
           <label class="row"><span data-i18n="muezzin">المؤذن</span>
             <select id="sel-muezzin"></select></label>
           <label class="row"><span data-i18n="adhanVolume">مستوى صوت الأذان</span>
-            <input id="rng-adhan-volume" type="range" min="0" max="100" step="5"></label>
+            <input id="rng-adhan-volume" type="range" min="0" max="100" step="1"></label>
           <button id="btn-stop-adhan" type="button" class="action ghost" data-i18n="stopAdhan">إيقاف الأذان</button>
         </div>
         <div class="card">
@@ -142,7 +144,7 @@
               <option value="light" data-i18n="themeLight">فاتح</option>
             </select></label>
           <label class="row"><span data-i18n="fontSize">حجم الخط</span>
-            <input id="rng-font-scale" type="range" min="85" max="130" step="5"></label>
+            <input id="rng-font-scale" type="range" min="85" max="130" step="1"></label>
         </div>
         <div class="card">
           <div class="card-title" data-i18n="windowSettings">النافذة والنظام</div>

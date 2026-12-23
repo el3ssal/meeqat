@@ -144,7 +144,7 @@ html, body {
 .grip {
   position: absolute; bottom: 0; left: 0;
   width: calc(24 * var(--u)); height: calc(24 * var(--u));
-  cursor: nwse-resize; opacity: 0.4;
+  cursor: nesw-resize; opacity: 0.4;
   background:
     linear-gradient(45deg, transparent 55%, var(--grey) 55%, var(--grey) 62%, transparent 62%,
       transparent 72%, var(--grey) 72%, var(--grey) 79%, transparent 79%);
@@ -159,6 +159,7 @@ html, body {
   font-size: clamp(15px, calc(15 * var(--uf)), 27px);
 }
 .context-menu[hidden] { display: none; }
+.context-menu button[hidden] { display: none; }
 .context-menu button {
   display: flex; align-items: center; gap: 8px; width: 100%;
   background: transparent; border: 0; color: var(--ink); font: inherit;
@@ -167,7 +168,9 @@ html, body {
 }
 .context-menu button:hover { background: var(--surface); }
 .context-menu .check { width: 1.1em; flex: none; color: var(--coral); font-weight: 700; }
-.menu-error { color: var(--coral); font-size: 0.85em; padding: 4px 10px; overflow-wrap: anywhere; }
+/* pre-line: the menu lists every unread message on its own
+   line (round-11 medium 1) instead of hiding all but one. */
+.menu-error { color: var(--coral); font-size: 0.85em; padding: 4px 10px; overflow-wrap: anywhere; white-space: pre-line; }
 .menu-error:empty { display: none; }
 
 /* Hijri date: tiny, calm, bottom-centre — prototype shape intact. */
@@ -177,9 +180,55 @@ html, body {
   font-size: calc(13 * var(--uf)); white-space: nowrap; pointer-events: none;
 }
 html[dir="ltr"] .affordances { right: auto; left: calc(16 * var(--u)); }
-html[dir="ltr"] .grip { left: auto; right: 0; border-bottom-left-radius: 0; border-bottom-right-radius: calc(30 * var(--u)); transform: scaleX(-1); }
+html[dir="ltr"] .grip { left: auto; right: 0; border-bottom-left-radius: 0; border-bottom-right-radius: calc(30 * var(--u)); transform: scaleX(-1); cursor: nwse-resize; }
 
 
-.tracking-row{position:absolute;bottom:calc(32*var(--u));left:50%;transform:translateX(-50%);display:flex;justify-content:center;gap:14px;font-size:calc(13*var(--u));opacity:.9;white-space:nowrap}
+.tracking-row[hidden]{display:none}
+/* Round-8 small: --uf (not --u) so the tracking row follows
+   font_scale like every other text; focus-visible ring like
+   Settings, visible only for keyboard focus. */
+.tracking-row{position:absolute;bottom:calc(32*var(--u));left:50%;transform:translateX(-50%);display:flex;justify-content:center;gap:14px;font-size:calc(13*var(--uf));opacity:.9;white-space:nowrap}
 .tracking-row button{background:none;border:0;color:inherit;cursor:pointer;font:inherit;padding:2px 4px}
 .tracking-row .done{color:#7fd08c}
+.tracking-row button:focus-visible,
+.affordances button:focus-visible,
+.context-menu button:focus-visible {
+  outline: 2px solid var(--coral); outline-offset: 2px;
+}
+
+/* Sticky failure line (round-10 medium 1): overlay pill in
+   the menu's own colours, above the tracking row / Hijri
+   date, only while a failure is unread. Click dismisses
+   (app.js). The approved widget look is untouched while
+   it is hidden. */
+.widget-message {
+  position: absolute; z-index: 9; bottom: calc(58 * var(--u));
+  left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 32 * var(--u));
+  background: var(--menu-bg); border: 1px solid var(--border);
+  border-radius: 999px; padding: calc(6 * var(--u)) calc(16 * var(--u));
+  color: var(--coral); font-size: calc(13 * var(--uf));
+  line-height: 1.4; text-align: center; overflow-wrap: anywhere;
+  cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+  /* It is a real <button> now (round-11 small 7: keyboard
+     focus + Enter/Space); strip the UA button look so the
+     approved pill shape is pixel-identical. */
+  font-family: inherit; appearance: none; -webkit-appearance: none;
+}
+.widget-message[hidden] { display: none; }
+.widget-message:focus-visible {
+  outline: 2px solid var(--coral); outline-offset: 2px;
+}
+
+/* Error banner (round-7 small): overlay only, hidden until a
+   script fails to load or throws — the approved widget look is
+   untouched while it is hidden. Click dismisses (settings-error.js). */
+.widget-error {
+  position: absolute; z-index: 50; top: 0; inset-inline: 0;
+  background: #5b2320; color: #fff; padding: 10px 14px;
+  border-radius: calc(30 * var(--u)) calc(30 * var(--u)) 0 0;
+  font-size: clamp(13px, calc(13 * var(--uf)), 22px); line-height: 1.5;
+  overflow-wrap: anywhere; max-height: 60%; overflow-y: auto;
+  cursor: pointer;
+}
+.widget-error[hidden] { display: none; }
