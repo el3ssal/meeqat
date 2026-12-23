@@ -915,7 +915,15 @@
   // pending call immediately (window blur/close) so nothing is lost.
   // Timers injectable for tests.
   function debounce(fn, wait, timers) {
-    var t = timers || { set: setTimeout, clear: clearTimeout };
+    // Wrap the natives: extracted setTimeout/clearTimeout called
+    // as methods of a plain object throw "Illegal invocation" in
+    // WebView2/Chrome (Ahmed's device, 23 Dec 2026 — every
+    // debounced settings save died before reaching Rust). Node
+    // tolerates the extraction, which is why tests stayed green.
+    var t = timers || {
+      set: function (fn, ms) { return setTimeout(fn, ms); },
+      clear: function (id) { clearTimeout(id); }
+    };
     var id = null, pendingArgs = null;
     function run() {
       id = null;

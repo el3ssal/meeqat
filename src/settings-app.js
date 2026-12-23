@@ -100,7 +100,7 @@
   ['panel-current-label', 'btn-current-location', 'input-city', 'input-country',
    'btn-search', 'panel-message', 'panel-shell-status',
    'chk-reminder', 'sel-asr-school', 'chk-adhan', 'rng-adhan-volume',
-   'btn-stop-adhan', 'chk-prayer-notification', 'sel-dst-mode',
+   'btn-stop-adhan', 'btn-preview-adhan', 'chk-prayer-notification', 'sel-dst-mode',
    'sel-language', 'sel-calc-method', 'sel-muezzin', 'sel-theme',
    'rng-font-scale', 'sel-hijri-adjust', 'offset-rows', 'btn-reset-offsets',
    'sel-ramadan-mode', 'chk-ramadan-reminder', 'sel-high-lat',
@@ -2933,6 +2933,23 @@
       }, { timeout: 15000, maximumAge: 60000, enableHighAccuracy: false });
     });
 
+    // Adhan preview (Ahmed's request, 23 Dec 2026): hear the
+    // selected muezzin before choosing. Separate Audio element in
+    // THIS window, so it never touches the widget's real adhan
+    // state/dedupe; stops on toggle, muezzin change, stop-adhan,
+    // blur/close.
+    var audio = null;
+    function stopAdhanPreview() {
+      if (audio) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      if (el['btn-preview-adhan']) {
+        el['btn-preview-adhan'].textContent = t('previewAdhan');
+      }
+    }
+    window.addEventListener('blur', stopAdhanPreview);
+    window.addEventListener('beforeunload', stopAdhanPreview);
     el['chk-reminder'].addEventListener('change', function () {
       var gen = markDirty('reminder');
       var enabled = el['chk-reminder'].checked;
@@ -2979,13 +2996,44 @@
     // still settles instead of leaving the group dirty.
     wireSliderDrag(el['rng-adhan-volume'], 'volume');
     el['rng-adhan-volume'].addEventListener('input', function () {
+      if (audio && !audio.paused) {
+        audio.volume = Number(el['rng-adhan-volume'].value) / 100;
+      }
       markDirty('alert'); saveAlertSettings('adhan');
     });
     el['rng-adhan-volume'].addEventListener('change', function () {
       markDirty('alert'); saveAlertSettings('adhan');
     });
     el['btn-stop-adhan'].addEventListener('click', function () {
+      stopAdhanPreview();
       if (invoke) invoke('stop_adhan').catch(function () {});
+    });
+    el['btn-preview-adhan'].addEventListener('click', function () {
+      if (audio && !audio.paused) { stopAdhanPreview(); return; }
+      var muezzin = I.MUEZZINS.filter(function (m) {
+        return m.id === el['sel-muezzin'].value;
+      })[0] || I.MUEZZINS[0];
+      if (!audio) {
+        audio = new Audio();
+        audio.preload = 'auto';
+        audio.addEventListener('ended', stopAdhanPreview);
+        audio.addEventListener('error', function () {
+          if (audio && !audio.paused) {
+            stopAdhanPreview();
+            setSectionMessageKey('adhan', 'adhanPreviewFailed');
+          }
+        });
+      }
+      audio.src = muezzin.regular;
+      audio.volume = Number(el['rng-adhan-volume'].value) / 100;
+      el['btn-preview-adhan'].textContent = t('stopPreviewAdhan');
+      var played;
+      try { played = audio.play(); }
+      catch (err) { played = Promise.reject(err); }
+      Promise.resolve(played).catch(function () {
+        stopAdhanPreview();
+        setSectionMessageKey('adhan', 'adhanPreviewFailed');
+      });
     });
 
     el['sel-asr-school'].addEventListener('change', function () {
@@ -3150,6 +3198,7 @@
     });
 
     el['sel-language'].addEventListener('change', function () {
+      stopAdhanPreview();
       markDirty('ui');
       state.shell.language = el['sel-language'].value;
       applyLanguage(); saveUiSettings('appearance');
@@ -3160,6 +3209,7 @@
       applyLanguage(); saveUiSettings('appearance');
     });
     el['sel-muezzin'].addEventListener('change', function () {
+      stopAdhanPreview();
       markDirty('ui');
       state.shell.muezzin = el['sel-muezzin'].value;
       saveUiSettings('adhan');

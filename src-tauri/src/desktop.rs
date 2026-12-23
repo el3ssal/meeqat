@@ -86,11 +86,22 @@
 //! screen-correct. `parent_origin()` exposes the WorkerW origin so
 //! lib.rs can compensate every later set_position (monitor pinning,
 //! resize/DPI clamping) instead of landing offset by that origin.
-//! - Dragging (`startDragging` -> WM_NCLBUTTONDOWN/HTCAPTION) and
-//!   focus should keep working for a WS_CHILD window, but activation
-//!   semantics change: the widget can no longer be minimized or
-//!   raised above apps, and `set_focus` may be refused. Show/hide
-//!   via tray keeps working (ShowWindow on a child).
+//! - Input while pinned does NOT work (Ahmed's device test,
+//!   23 Dec 2026): SHELLDLL_DefView (the icon layer) is a sibling
+//!   ABOVE WorkerW covering the whole desktop, so it swallows
+//!   every click/drag over the widget — pinned meant unclickable,
+//!   undraggable, unresizable. Fix: an interaction thread polls
+//!   the cursor (50 ms); while it is over the visible widget the
+//!   widget is temporarily unpinned to a top-level always-on-
+//   bottom tool window (same screen rect, no activation), which
+//!   receives input normally and still sits below apps; once the
+//!   cursor has been away 600 ms with no mouse button held it is
+//!   re-pinned into the cached WorkerW. Trade-off: while hovered
+//!   the widget renders above the desktop icons (it is top-level
+//!   then), and a click in the first ~50 ms after the cursor
+//!   enters can still land on the icon layer. Show Desktop while
+//!   hovered is the one window where Win+D can minimize it; the
+//!   watchdog restores it (item 8) and re-pinning follows.
 //! - The settings window is a separate top-level window and is not
 //!   touched by this module.
 //!
@@ -525,6 +536,66 @@ mod style_logic {
             style
         };
         (style, exstyle)
+    }
+
+    /// Desired (style, ex-style) while temporarily unpinned for
+    /// interaction (hover): top-level popup, never WS_CHILD,
+    /// tool-window ex-style kept.
+    pub fn unpinned_styles(style: u32, exstyle: u32) -> (u32, u32) {
+        let (_, exstyle) = repaired_styles(style, exstyle, false);
+        ((style & !WS_CHILD) | WS_POPUP, exstyle)
+    }
+
+    /// Is (x, y) inside the rect expanded by `margin` on every
+    /// side? Screen coordinates, right/bottom exclusive like
+    /// RECT. Pure, unit-tested off Windows.
+    pub fn point_in_rect(
+        x: i32,
+        y: i32,
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        margin: i32,
+    ) -> bool {
+        x >= left.saturating_sub(margin)
+            && x < right.saturating_add(margin)
+            && y >= top.saturating_sub(margin)
+            && y < bottom.saturating_add(margin)
+    }
+
+    /// Interaction-thread decision (hover unpin/re-pin).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InteractionAction {
+        Hold,
+        Unpin,
+        Repin,
+    }
+
+    pub fn interaction_action(
+        pinned: bool,
+        interacting: bool,
+        visible: bool,
+        cursor_inside: bool,
+        button_down: bool,
+        away_ms: u64,
+    ) -> InteractionAction {
+        if !visible {
+            // Tray-hidden: never unpin; an interaction state left
+            // over from before the hide re-pins immediately.
+            return if interacting {
+                InteractionAction::Repin
+            } else {
+                InteractionAction::Hold
+            };
+        }
+        if pinned && !interacting && cursor_inside {
+            return InteractionAction::Unpin;
+        }
+        if interacting && !cursor_inside && !button_down && away_ms >= 600 {
+            return InteractionAction::Repin;
+        }
+        InteractionAction::Hold
     }
 
     /// Should a minimized widget be restored (round 5, item 8)?
@@ -992,6 +1063,57 @@ mod style_logic {
         }
 
         #[test]
+        fn hover_interaction_unpins_and_repins() {
+            use InteractionAction::*;
+            // Pinned + cursor over the visible widget: unpin.
+            assert_eq!(interaction_action(true, false, true, true, false, 0), Unpin);
+            // Pinned, cursor elsewhere: hold.
+            assert_eq!(
+                interaction_action(true, false, true, false, false, 9999),
+                Hold
+            );
+            // Interacting, cursor still inside: hold.
+            assert_eq!(interaction_action(false, true, true, true, false, 0), Hold);
+            // Away but button held (drag/resize): never re-pin.
+            assert_eq!(
+                interaction_action(false, true, true, false, true, 9999),
+                Hold
+            );
+            // Away briefly: hold; away 600 ms: re-pin.
+            assert_eq!(
+                interaction_action(false, true, true, false, false, 599),
+                Hold
+            );
+            assert_eq!(
+                interaction_action(false, true, true, false, false, 600),
+                Repin
+            );
+            // Tray-hidden: never unpin; leftover interaction re-pins.
+            assert_eq!(interaction_action(true, false, false, true, false, 0), Hold);
+            assert_eq!(
+                interaction_action(false, true, false, true, false, 0),
+                Repin
+            );
+            // Unpinned fallback (no WorkerW): nothing to do.
+            assert_eq!(interaction_action(false, false, true, true, false, 0), Hold);
+        }
+
+        #[test]
+        fn point_in_rect_and_unpinned_styles() {
+            assert!(point_in_rect(10, 10, 0, 0, 100, 50, 0));
+            assert!(!point_in_rect(100, 10, 0, 0, 100, 50, 0));
+            assert!(point_in_rect(101, 10, 0, 0, 100, 50, 2));
+            assert!(!point_in_rect(-3, 10, 0, 0, 100, 50, 2));
+            assert!(point_in_rect(-2, -2, 0, 0, 100, 50, 2));
+            let (style, exstyle) = unpinned_styles(WS_CHILD | WS_VISIBLE, WS_EX_APPWINDOW);
+            assert_eq!(style & WS_CHILD, 0);
+            assert_ne!(style & WS_POPUP, 0);
+            assert_ne!(style & WS_VISIBLE, 0);
+            assert_ne!(exstyle & WS_EX_TOOLWINDOW, 0);
+            assert_eq!(exstyle & WS_EX_APPWINDOW, 0);
+        }
+
+        #[test]
         fn failed_pin_restores_only_a_verified_widget() {
             // Round 8, simple item 6: identity failure means
             // the handle may be recycled (settings window) —
@@ -1254,7 +1376,7 @@ mod style_logic {
 #[cfg(windows)]
 mod imp {
     use super::style_logic;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use windows_sys::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetParent, GetPropW,
@@ -1290,7 +1412,39 @@ mod imp {
     // kernel32 export does not justify changing it from here.
     extern "system" {
         fn GetCurrentThreadId() -> u32;
+        // Declared directly for the same reason: GetCursorPos /
+        // GetAsyncKeyState live in windows-sys features that are
+        // not enabled, and two stable user32 exports do not
+        // justify widening Cargo.toml.
+        fn GetCursorPos(point: *mut CursorPoint) -> i32;
+        fn GetAsyncKeyState(vkey: i32) -> i16;
     }
+
+    #[repr(C)]
+    struct CursorPoint {
+        x: i32,
+        y: i32,
+    }
+
+    fn cursor_pos() -> Option<(i32, i32)> {
+        let mut point = CursorPoint { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut point) } == 0 {
+            None
+        } else {
+            Some((point.x, point.y))
+        }
+    }
+
+    fn left_button_down() -> bool {
+        // VK_LBUTTON = 0x01; high bit set while held.
+        (unsafe { GetAsyncKeyState(0x01) }) < 0
+    }
+
+    /// True while the widget is temporarily unpinned for hover
+    /// interaction. The watchdog must not re-pin (or read the
+    /// unpinned state as a failed pin) while this is set; the
+    /// interaction thread owns re-pinning.
+    static INTERACTION_UNPINNED: AtomicBool = AtomicBool::new(false);
 
     fn current_thread_id() -> u32 {
         unsafe { GetCurrentThreadId() }
@@ -1959,8 +2113,13 @@ mod imp {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let (new_style, new_exstyle) =
-                style_logic::repaired_styles(style as u32, exstyle as u32, parent_is_workerw(hwnd));
+            let (new_style, new_exstyle) = if INTERACTION_UNPINNED.load(Ordering::SeqCst)
+                && !parent_is_workerw(hwnd)
+            {
+                style_logic::unpinned_styles(style as u32, exstyle as u32)
+            } else {
+                style_logic::repaired_styles(style as u32, exstyle as u32, parent_is_workerw(hwnd))
+            };
             let mut changed = false;
             if new_exstyle as i32 as isize != exstyle {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_exstyle as i32 as isize);
@@ -2205,6 +2364,165 @@ mod imp {
         true
     }
 
+    /// Temporarily unpin for hover interaction: back to a
+    /// top-level always-on-bottom tool window at the exact same
+    /// screen rect, without activation, so clicks/drag/resize
+    /// reach the webview. Returns the WorkerW it came from (for
+    /// the re-pin) on success. Caller holds PIN_LOCK and has
+    /// identity-verified `hwnd`.
+    fn unpin_for_interaction(hwnd: HWND, identity: &WidgetIdentity) -> Option<HWND> {
+        if !identity_matches(hwnd, identity) {
+            return None;
+        }
+        let parent = unsafe { GetParent(hwnd) };
+        if parent.is_null() || class_name(parent) != "WorkerW" {
+            return None;
+        }
+        let rect = window_rect(hwnd)?;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let (new_style, new_exstyle) =
+                style_logic::unpinned_styles(style as u32, exstyle as u32);
+            if new_style as i32 as isize != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, new_style as i32 as isize);
+            }
+            if new_exstyle as i32 as isize != exstyle {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_exstyle as i32 as isize);
+            }
+            if !identity_matches(hwnd, identity) {
+                return None;
+            }
+            SetParent(hwnd, std::ptr::null_mut());
+            if !GetParent(hwnd).is_null() {
+                return None;
+            }
+            // Same screen rect (parent-relative coords no longer
+            // apply), bottom of the top-level z-order, no
+            // activation: below apps, above the desktop layer.
+            SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        INTERACTION_UNPINNED.store(true, Ordering::SeqCst);
+        Some(parent)
+    }
+
+    /// Hover interaction thread (one per watchdog generation):
+    /// polls the cursor every 50 ms, unpins while it is over the
+    /// visible widget, re-pins into the cached WorkerW after it
+    /// has been away 600 ms with no button held (a drag/resize
+    /// holds the button, so it can never re-pin mid-gesture).
+    /// Exits when superseded or the identity dies (the watchdog
+    /// owns recreation). A panic restarts it in-thread, bounded
+    /// like the watchdog's, while the generation stays current.
+    fn interaction_entry(identity: WidgetIdentity, generation: u64) {
+        let mut consecutive_panics = 0u32;
+        loop {
+            let started = std::time::Instant::now();
+            let identity_run = identity.clone();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                interaction_loop(identity_run, generation)
+            }));
+            match result {
+                Ok(()) => return,
+                Err(_) => {
+                    if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    consecutive_panics = if started.elapsed() >= std::time::Duration::from_secs(60)
+                    {
+                        1
+                    } else {
+                        consecutive_panics.saturating_add(1)
+                    };
+                    log_line("[meeqat] desktop pin: interaction thread panicked; restarting");
+                    let delay = std::time::Duration::from_secs(style_logic::restart_backoff_secs(
+                        consecutive_panics,
+                    ));
+                    if !sleep_cancellable(delay, generation) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    fn interaction_loop(identity: WidgetIdentity, generation: u64) {
+        let mut cached_workerw: Option<HWND> = None;
+        let mut away_since: Option<std::time::Instant> = None;
+        loop {
+            if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            {
+                let _guard = lock(&PIN_LOCK);
+                if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let hwnd = identity.hwnd as HWND;
+                if !identity_matches(hwnd, &identity) {
+                    return; // watchdog recreates
+                }
+                let visible = full_style(hwnd) & style_logic::WS_VISIBLE != 0;
+                let interacting = INTERACTION_UNPINNED.load(Ordering::SeqCst);
+                let pinned = parent_is_workerw(hwnd);
+                let cursor_inside = match (cursor_pos(), window_rect(hwnd)) {
+                    (Some((x, y)), Some(rect)) => style_logic::point_in_rect(
+                        x,
+                        y,
+                        rect.left,
+                        rect.top,
+                        rect.right,
+                        rect.bottom,
+                        2,
+                    ),
+                    _ => false,
+                };
+                if cursor_inside {
+                    away_since = None;
+                } else if away_since.is_none() {
+                    away_since = Some(std::time::Instant::now());
+                }
+                let away_ms = away_since
+                    .map(|at| at.elapsed().as_millis() as u64)
+                    .unwrap_or(0);
+                match style_logic::interaction_action(
+                    pinned,
+                    interacting,
+                    visible,
+                    cursor_inside,
+                    left_button_down(),
+                    away_ms,
+                ) {
+                    style_logic::InteractionAction::Unpin => {
+                        if let Some(workerw) = unpin_for_interaction(hwnd, &identity) {
+                            cached_workerw = Some(workerw);
+                            away_since = None;
+                        }
+                    }
+                    style_logic::InteractionAction::Repin => {
+                        INTERACTION_UNPINNED.store(false, Ordering::SeqCst);
+                        away_since = None;
+                        // Re-pin into the WorkerW it came from;
+                        // pin_hwnd class-checks it, and on failure
+                        // the watchdog's search takes over.
+                        pin_hwnd(hwnd, &identity, cached_workerw, visible);
+                        cached_workerw = None;
+                    }
+                    style_logic::InteractionAction::Hold => {}
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     fn hwnd_of(window: &tauri::WebviewWindow) -> Option<HWND> {
         match window.hwnd() {
             // Tauri returns the `windows` crate HWND wrapping the raw
@@ -2444,7 +2762,23 @@ mod imp {
                 .name("meeqat-desktop-watchdog".into())
                 .spawn(move || watchdog_entry(identity, generation, on_dead, first_delay))
             {
-                Ok(_) => return true,
+                Ok(_) => {
+                    // Hover interaction thread for the same
+                    // generation. Spawn failure is logged, not
+                    // fatal: the widget stays pinned (unclickable
+                    // until the next pin) rather than unguarded.
+                    let identity = job.identity.clone();
+                    if std::thread::Builder::new()
+                        .name("meeqat-desktop-interaction".into())
+                        .spawn(move || interaction_entry(identity, generation))
+                        .is_err()
+                    {
+                        log_line(
+                            "[meeqat] desktop pin: interaction thread spawn failed;                              widget stays pinned until next pin",
+                        );
+                    }
+                    return true;
+                }
                 Err(_) if attempt < 2 => {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
@@ -2576,6 +2910,25 @@ mod imp {
                     // until the recreation is pinned.
                     WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
                     Tick::Dead
+                } else if INTERACTION_UNPINNED.load(Ordering::SeqCst) {
+                    // Temporarily unpinned for hover interaction:
+                    // not a failed pin. Restore a Win+D minimize
+                    // that landed while hovered, repair styles,
+                    // and leave re-pinning to the interaction
+                    // thread.
+                    restore_minimized_if_wanted(
+                        hwnd,
+                        full_style(hwnd) & style_logic::WS_VISIBLE != 0,
+                    );
+                    unpinned_failures = 0;
+                    next_search_at = None;
+                    reassert_styles(hwnd);
+                    if identity_matches(hwnd, &identity) {
+                        Tick::Sleep
+                    } else {
+                        WATCHDOG_GENERATION.fetch_add(1, Ordering::SeqCst);
+                        Tick::Dead
+                    }
                 } else if parent_is_workerw(hwnd) {
                     // Pinned: undo a minimize that somehow
                     // landed on the pinned child (item 8),
@@ -2789,6 +3142,8 @@ mod imp {
         workerw: Option<HWND>,
         desired_visible: bool,
     ) {
+        // A fresh pin supersedes any hover interaction state.
+        INTERACTION_UNPINNED.store(false, Ordering::SeqCst);
         let Some(hwnd) = hwnd_of(window) else {
             refuse_pin_locked(on_dead, "no HWND");
             return;
