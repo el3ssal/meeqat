@@ -656,6 +656,12 @@ const BUILD_CONDITIONALS = [
   'build.yml jobs.check step "cargo fmt --check" if = ' + UBUNTU,
   'build.yml jobs.build step ' +
     '"Install Tauri Linux deps (Linux build)" if = ' + UBUNTU,
+  'build.yml jobs.build step "Self-test + UI test (Windows)" if = ' +
+    '"matrix.platform == \'windows-latest\'"',
+  'build.yml jobs.build step "Self-test + UI test (macOS)" if = ' +
+    '"matrix.platform == \'macos-latest\'"',
+  'build.yml jobs.build step "Self-test + UI test (Linux)" if = ' +
+    UBUNTU,
   'build.yml jobs.build step "Upload portable exe (Windows)" if = ' +
     '"matrix.platform == \'windows-latest\'"',
   'build.yml jobs.build step "Upload Windows installer" if = ' +

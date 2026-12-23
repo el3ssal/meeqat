@@ -11545,7 +11545,7 @@ test('round16 contract) every loaded file pinned: widget 16 / settings 23 = capa
     handler, 'union of window invokes = Rust handler');
   const rustFiles = rustSourceFiles();
   assert.deepEqual(rustFiles.map((f) => f.name),
-    ['aladhan.rs', 'cache.rs', 'desktop.rs', 'lib.rs', 'main.rs'],
+    ['aladhan.rs', 'cache.rs', 'desktop.rs', 'lib.rs', 'main.rs', 'selftest.rs'],
     'every src-tauri/src/**/*.rs file is emit-scanned');
   const emit = analyzeRustEmit(rustFiles, EMIT_EXPECTED);
   assert.deepEqual(emit.problems, [], 'rust emit contract');

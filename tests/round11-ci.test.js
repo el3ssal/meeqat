@@ -1175,6 +1175,7 @@ const TEST_INVENTORY = [
   'round8-js.test.js',
   'round9-ci.test.js',
   'round9-js.test.js',
+  'selftest-ci.test.js',
   'settings.test.js',
   'version.test.js'
 ];
