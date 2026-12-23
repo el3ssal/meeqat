@@ -675,8 +675,8 @@ function workflowShapeProblems(build, codeql) {
       needs: null, runsOn: '${{ matrix.platform }}'
     },
     build: {
-      keys: ['name', 'needs', 'runs-on', 'steps', 'strategy',
-        'timeout-minutes'],
+      keys: ['if', 'name', 'needs', 'runs-on', 'steps',
+        'strategy', 'timeout-minutes'],
       needs: 'check', runsOn: '${{ matrix.platform }}'
     },
     sign: {
@@ -713,6 +713,44 @@ function workflowShapeProblems(build, codeql) {
   // could cancel a running tag release. Workflow and job
   // display names are pinned too (required-check names
   // hang off them; a rename silently un-requires a check).
+  // Per-platform build gate (Ahmed, 23 Dec 2026): build
+  // runs despite a failed/cancelled sibling check leg, and
+  // each leg requires its own platform's pass marker, so a
+  // macOS capacity cancellation cannot skip Windows/Linux
+  // builds, while a red own-platform check still stops its
+  // build (and, via sign needing the whole build matrix, an
+  // incomplete release).
+  if (!build || !build.jobs || !build.jobs.build ||
+      build.jobs.build.if !== '${{ !cancelled() }}') {
+    problems.push('build.yml jobs.build if must be exactly ' +
+      '"${{ !cancelled() }}" (per-platform gate), found ' +
+      JSON.stringify(build && build.jobs && build.jobs.build &&
+        build.jobs.build.if));
+  }
+  const markerUp = build && build.jobs && build.jobs.check &&
+    Array.isArray(build.jobs.check.steps) &&
+    build.jobs.check.steps[build.jobs.check.steps.length - 1];
+  if (!markerUp || markerUp.name !== 'Upload check pass marker' ||
+      !markerUp.with ||
+      markerUp.with.name !==
+        'check-passed-${{ matrix.platform }}') {
+    problems.push('check job must end by uploading the ' +
+      'per-platform check-passed marker');
+  }
+  const markerDown = build && build.jobs && build.jobs.build &&
+    Array.isArray(build.jobs.build.steps) &&
+    build.jobs.build.steps[0];
+  if (!markerDown ||
+      markerDown.name !==
+        'Download check pass marker (own platform gate)' ||
+      !markerDown.with ||
+      markerDown.with.name !==
+        'check-passed-${{ matrix.platform }}' ||
+      markerDown['continue-on-error'] !== undefined) {
+    problems.push('build job must start by downloading its ' +
+      'own platform check-passed marker without ' +
+      'continue-on-error');
+  }
   const wantConcurrency = {
     'build.yml': {
       group: "${{ github.event_name == 'workflow_dispatch' && format('build-dispatch-{0}', github.run_id) || startsWith(github.ref, 'refs/tags/') && format('release-{0}', github.ref) || format('build-{0}', github.ref) }}",
@@ -945,6 +983,14 @@ test('workflow shape gate catches disabling equivalents (synthetic)', () => {
   const mutations = [
     ['build loses needs: check', (b) => { delete b.jobs.build.needs; },
       'jobs.build needs'],
+    ['build if removed (sibling cancel skips all builds)',
+      (b) => { delete b.jobs.build.if; }, 'jobs.build if'],
+    ['build marker download made optional', (b) => {
+      b.jobs.build.steps[0]['continue-on-error'] = true;
+    }, 'check-passed marker'],
+    ['check marker upload removed', (b) => {
+      b.jobs.check.steps.pop();
+    }, 'check-passed marker'],
     ['publish skips sign', (b) => { b.jobs.publish.needs = 'build'; },
       'jobs.publish needs'],
     ['sign needs check not build', (b) => { b.jobs.sign.needs = 'check'; },

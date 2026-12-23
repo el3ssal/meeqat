@@ -4261,3 +4261,23 @@ via push-files; `.github/workflows/build.yml`,
 `.github/workflows/codeql.yml`, `.github/dependabot.yml` and the
 `icon.icns` binary via his signed-in Chrome), green CI on all
 three platforms, then the download link and his device test.
+
+## CI per-platform build gate (23 Dec 2026, Ahmed's decision)
+
+macOS runner capacity cancellations (Build #64, twice) skipped the
+whole build matrix although Windows/Linux checks were green. Ahmed:
+macOS need not block the build when no macOS runner is available.
+`build.yml` restructured: each check leg uploads a
+`check-passed-<platform>` marker artifact as its last step; the
+build job runs with `if: !cancelled()` despite a failed/cancelled
+sibling check leg, and each build leg first downloads its OWN
+platform's marker — absent marker (own check red or capacity-
+cancelled) fails only that leg. macOS still checks and builds
+whenever a runner is acquired. Release safety unchanged: `sign`
+needs the whole build matrix, so on a tag a missing platform
+fails its build leg and sign/publish never run — no incomplete
+release. Gates updated in the same batch (round10 conditional
+allowlist, round11 shape + marker pins + mutations, round12 exact
+step inventory). The workflow file itself still needs upload via
+Ahmed's signed-in Chrome (no Workflows permission on the GitHub
+App); gate tests + this note are pushed via push-files.

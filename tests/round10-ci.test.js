@@ -673,6 +673,10 @@ const BUILD_CONDITIONALS = [
     '"matrix.platform == \'macos-latest\'"',
   'build.yml jobs.build step "Upload macOS DMG + app archive" if = ' +
     '"matrix.platform == \'macos-latest\'"',
+  // Per-platform build gate (Ahmed, 23 Dec 2026): build
+  // runs despite a sibling check leg failing/cancelling;
+  // each leg's own marker download is the real gate.
+  'build.yml jobs.build if = "${{ !cancelled() }}"',
   'build.yml jobs.sign if = ' + PUSH_TAG,
   'build.yml jobs.publish if = ' + PUSH_TAG
 ];

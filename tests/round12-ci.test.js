@@ -961,9 +961,26 @@ const EXPECTED_BUILD_STEPS = {
       "name": "cargo test",
       "working-directory": "src-tauri",
       "run": "cargo test --locked"
+    },
+    {
+      "name": "Upload check pass marker",
+      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "with": {
+        "name": "check-passed-${{ matrix.platform }}",
+        "path": "package.json",
+        "retention-days": 1
+      }
     }
   ],
   "build": [
+    {
+      "name": "Download check pass marker (own platform gate)",
+      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "with": {
+        "name": "check-passed-${{ matrix.platform }}",
+        "path": ".check-gate"
+      }
+    },
     {
       "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
       "with": {
