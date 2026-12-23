@@ -1,0 +1,69 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '27 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Superseded PR/push scans cancel; the weekly scheduled scan and
+# manual runs are never cancelled (round-7 simple item: they
+# used to share the codeql-{ref} group with push runs, whose
+# cancel-in-progress then cancelled a running scheduled/manual
+# scan — the opposite of what this comment promised — and a
+# queued protected run could be dropped by a newer arrival in
+# the same group). Scheduled/manual runs therefore get a
+# per-run group: nothing queues behind or cancels them, and
+# they never cancel a push/PR scan either. The ubuntu-latest
+# runner label stays floating on purpose (OS security updates;
+# GitHub deprecates pinned images) — the CodeQL actions
+# themselves are SHA-pinned below and Dependabot-reviewed.
+concurrency:
+  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('codeql-protected-{0}-{1}', github.event_name, github.run_id) || format('codeql-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Least privilege (round-7 simple item): security-events
+    # write uploads SARIF, contents read checks out. The
+    # starter workflow's packages: read (only for fetching
+    # internal/private CodeQL packs — this repo uses none)
+    # and actions: read (only required in private
+    # repositories — this repo is public) are deliberately
+    # omitted; re-add actions: read if the repo ever goes
+    # private, packages: read if private packs are adopted.
+    permissions:
+      security-events: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            build-mode: none
+          - language: rust
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Never leave the job token in .git/config while
+          # dependency code (npm/cargo build scripts) runs.
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
