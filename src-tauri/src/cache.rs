@@ -191,6 +191,22 @@ impl Location {
     }
 }
 
+/// Aladhan's city endpoints return this exact placeholder pair
+/// as meta latitude/longitude for EVERY city (verified live
+/// 23 Dec 2026: Benha, Alexandria and Cairo all returned
+/// 8.8888888/7.7777777, a point in Nigeria, while the timings
+/// themselves were each city's real ones). It is not a
+/// position: trusting it poisoned the local engine, which is
+/// primary over the cached days, so changing city computed
+/// another continent's times (or appeared not to change at
+/// all behind the identity guards). City meta coordinates
+/// equal to the placeholder are treated as absent everywhere;
+/// a Coords identity at exactly this point is the user's own
+/// fix and stays legitimate.
+pub fn is_placeholder_coords(latitude: f64, longitude: f64) -> bool {
+    (latitude - 8.8888888).abs() <= 1e-9 && (longitude - 7.7777777).abs() <= 1e-9
+}
+
 /// A location the user explicitly chose, persisted in settings so it
 /// survives restarts and applies offline (Ahmed, 23 Dec 2026:
 /// «احفظ الإحداثيات وطبّقها فعلًا حتى أوفلاين») — in particular a
@@ -418,6 +434,13 @@ impl SavedLocation {
             && (-180.0..=180.0).contains(&self.longitude)
             && coords_match
             && benha_coords_ok
+            // A city identity carrying Aladhan's placeholder
+            // meta coordinates is the poisoned record older
+            // builds saved on every city search; dropping it
+            // lets the (correct) cached city days show while
+            // the next sync re-confirms without coordinates.
+            && !(matches!(self.location, Location::City { .. })
+                && is_placeholder_coords(self.latitude, self.longitude))
             // Round 33, simple item 5: a confirmed zone of
             // another known country under a city identity
             // is the wrong-place record `normalized` drops
@@ -3502,6 +3525,27 @@ impl Store {
             return None;
         };
         let mut cache: Cache = serde_json::from_str(&raw).ok()?;
+        // Heal a city cache poisoned with Aladhan's placeholder
+        // meta coordinates by an older build: the days are the
+        // city's real ones, only the engine coordinates are
+        // fake. Clear them (Benha restores its known position,
+        // which the identity guard requires) instead of
+        // discarding the whole cache and reverting to Benha.
+        if matches!(cache.location, Location::City { .. })
+            && matches!((cache.latitude, cache.longitude),
+                (Some(lat), Some(lng)) if is_placeholder_coords(lat, lng))
+        {
+            let normalized = cache.location.normalized();
+            if let Location::City { city, country } = &normalized {
+                if is_benha_identity(city, country) {
+                    cache.latitude = Some(30.4668);
+                    cache.longitude = Some(31.1848);
+                } else {
+                    cache.latitude = None;
+                    cache.longitude = None;
+                }
+            }
+        }
         if !cache_is_valid(&cache) {
             return None;
         }

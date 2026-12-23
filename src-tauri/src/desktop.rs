@@ -528,8 +528,18 @@ mod style_logic {
     /// `WS_CHILD` on hide/show); unpinned, the style is left
     /// alone — a top-level window must never gain `WS_CHILD`.
     /// Pure: the caller applies only the values that changed.
+    /// Frame bits the frameless widget must never carry. tao
+    /// can restore them when it rewrites styles on
+    /// show/focus/unminimize of the pinned child, and the
+    /// widget then appears as a framed black window titled
+    /// "Meeqat" (Ahmed's device test, 23 Dec 2026). Every
+    /// style repair strips them, pinned or unpinned.
+    pub const FRAME_BITS: u32 =
+        WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+
     pub fn repaired_styles(style: u32, exstyle: u32, parent_is_workerw: bool) -> (u32, u32) {
         let exstyle = (exstyle | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW & !WS_EX_TOPMOST;
+        let style = style & !FRAME_BITS;
         let style = if parent_is_workerw {
             (style & !WS_POPUP) | WS_CHILD
         } else {
@@ -542,7 +552,7 @@ mod style_logic {
     /// interaction (hover): top-level popup, never WS_CHILD,
     /// tool-window ex-style kept.
     pub fn unpinned_styles(style: u32, exstyle: u32) -> (u32, u32) {
-        let (_, exstyle) = repaired_styles(style, exstyle, false);
+        let (style, exstyle) = repaired_styles(style, exstyle, false);
         ((style & !WS_CHILD) | WS_POPUP, exstyle)
     }
 
@@ -562,6 +572,25 @@ mod style_logic {
             && x < right.saturating_add(margin)
             && y >= top.saturating_sub(margin)
             && y < bottom.saturating_add(margin)
+    }
+
+    /// Screen rect (left, top, right, bottom) the desktop must
+    /// repaint because the widget vacated it: the previous rect
+    /// when the widget moved or resized while unpinned, else
+    /// None. A transparent top-level window dragged over the
+    /// desktop leaves its old pixels behind as a black
+    /// rectangle (Ahmed's device test, 23 Dec 2026): Explorer
+    /// does not invalidate the area the formerly WorkerW-pinned
+    /// child covered, so the interaction thread invalidates
+    /// the vacated rect explicitly. Pure, unit-tested.
+    pub fn vacated_rect(
+        previous: Option<(i32, i32, i32, i32)>,
+        current: (i32, i32, i32, i32),
+    ) -> Option<(i32, i32, i32, i32)> {
+        match previous {
+            Some(prev) if prev != current => Some(prev),
+            _ => None,
+        }
     }
 
     /// Interaction-thread decision (hover unpin/re-pin).
@@ -1099,6 +1128,24 @@ mod style_logic {
         }
 
         #[test]
+        fn vacated_rect_only_when_widget_moved() {
+            // First observation: nothing vacated yet.
+            assert_eq!(vacated_rect(None, (0, 0, 100, 50)), None);
+            // Stationary hover: no repaint churn.
+            assert_eq!(vacated_rect(Some((0, 0, 100, 50)), (0, 0, 100, 50)), None);
+            // Dragged: the old rect must repaint (black trail).
+            assert_eq!(
+                vacated_rect(Some((0, 0, 100, 50)), (40, 30, 140, 80)),
+                Some((0, 0, 100, 50))
+            );
+            // Resized in place: old rect still vacated in part.
+            assert_eq!(
+                vacated_rect(Some((0, 0, 100, 50)), (0, 0, 80, 40)),
+                Some((0, 0, 100, 50))
+            );
+        }
+
+        #[test]
         fn point_in_rect_and_unpinned_styles() {
             assert!(point_in_rect(10, 10, 0, 0, 100, 50, 0));
             assert!(!point_in_rect(100, 10, 0, 0, 100, 50, 0));
@@ -1144,6 +1191,22 @@ mod style_logic {
             // Topmost cleared too.
             let (_, exstyle) = repaired_styles(WS_CHILD, WS_EX_TOOLWINDOW | WS_EX_TOPMOST, true);
             assert_eq!(exstyle, WS_EX_TOOLWINDOW);
+        }
+
+        #[test]
+        fn repair_strips_frame_bits_never_framed_black_window() {
+            // tao restoring decorations on the pinned child must
+            // never leave a framed window: both repairs strip
+            // every frame bit, pinned and unpinned alike.
+            let framed = WS_POPUP | FRAME_BITS | WS_VISIBLE;
+            let (style, _) = repaired_styles(framed, 0, true);
+            assert_eq!(style & FRAME_BITS, 0);
+            assert_ne!(style & WS_CHILD, 0);
+            let (style, _) = unpinned_styles(framed | WS_CHILD, 0);
+            assert_eq!(style & FRAME_BITS, 0);
+            assert_eq!(style & WS_CHILD, 0);
+            assert_ne!(style & WS_POPUP, 0);
+            assert_ne!(style & WS_VISIBLE, 0);
         }
 
         #[test]
@@ -1418,6 +1481,43 @@ mod imp {
         // justify widening Cargo.toml.
         fn GetCursorPos(point: *mut CursorPoint) -> i32;
         fn GetAsyncKeyState(vkey: i32) -> i16;
+        // RedrawWindow / GetDesktopWindow live in windows-sys
+        // features that are not enabled (Graphics_Gdi); two
+        // stable user32 exports, declared directly like above.
+        fn GetDesktopWindow() -> HWND;
+        fn RedrawWindow(hwnd: HWND, rect: *const RECT, region: usize, flags: u32) -> i32;
+    }
+
+    // RedrawWindow flags (stable Win32 values).
+    const RDW_INVALIDATE: u32 = 0x0001;
+    const RDW_ERASE: u32 = 0x0004;
+    const RDW_ALLCHILDREN: u32 = 0x0080;
+    const RDW_UPDATENOW: u32 = 0x0100;
+
+    /// Force the desktop (wallpaper + icons) to repaint a
+    /// screen rect the widget just vacated. Without this, the
+    /// transparent widget dragged while hover-unpinned leaves
+    /// a black rectangle at its old position: Explorer never
+    /// invalidates the area the WorkerW child used to cover
+    /// (Ahmed's device test, 23 Dec 2026). RDW_ALLCHILDREN
+    /// reaches Progman/WorkerW/DefView under the desktop
+    /// window; the rect is in screen coordinates, which for
+    /// the desktop window are its client coordinates.
+    fn invalidate_desktop_rect(rect: (i32, i32, i32, i32)) {
+        let r = RECT {
+            left: rect.0,
+            top: rect.1,
+            right: rect.2,
+            bottom: rect.3,
+        };
+        unsafe {
+            RedrawWindow(
+                GetDesktopWindow(),
+                &r,
+                0,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
+        }
     }
 
     #[repr(C)]
@@ -2087,6 +2187,77 @@ mod imp {
         None
     }
 
+    struct HostSearch {
+        host: HWND,
+    }
+
+    unsafe extern "system" fn enum_host_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let search = &mut *(lparam as *mut HostSearch);
+        let def_view = wide("SHELLDLL_DefView");
+        let icons = FindWindowExW(
+            hwnd,
+            std::ptr::null_mut(),
+            def_view.as_ptr(),
+            std::ptr::null(),
+        );
+        if !icons.is_null() {
+            search.host = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    /// The top-level window hosting the desktop icons
+    /// (SHELLDLL_DefView), searched fresh every call: a desktop
+    /// Refresh rebuilds this layer, so a cached handle goes
+    /// stale and the hover-unpinned widget ends up behind the
+    /// new icon layer — invisible while hovered, back when the
+    /// cursor leaves and it re-pins (Ahmed's device test,
+    /// 23 Dec 2026: right-click desktop > Refresh, then hover).
+    fn find_desktop_host() -> Option<HWND> {
+        let mut search = HostSearch {
+            host: std::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(
+                Some(enum_host_proc),
+                &mut search as *mut HostSearch as LPARAM,
+            );
+        }
+        if search.host.is_null() {
+            None
+        } else {
+            Some(search.host)
+        }
+    }
+
+    // GetWindow / HWND_NOTOPMOST: stable user32 surface,
+    // declared directly like GetCursorPos above.
+    extern "system" {
+        fn GetWindow(hwnd: HWND, cmd: u32) -> HWND;
+    }
+    const GW_HWNDPREV: u32 = 3;
+    const HWND_NOTOPMOST: HWND = -2isize as HWND;
+
+    /// Where the hover-unpinned widget sits in the z-order:
+    /// directly above the desktop icon layer, below whatever
+    /// app window is above that. HWND_BOTTOM (the old code)
+    /// puts it below Progman/WorkerW themselves — behind the
+    /// wallpaper layer, so it vanishes while hovered. The
+    /// insert-after handle is the window above the icon host;
+    /// when the host is already the top non-topmost window, or
+    /// no host is found, HWND_NOTOPMOST keeps it visible above
+    /// the desktop for the hover only.
+    fn unpinned_insert_after() -> HWND {
+        if let Some(host) = find_desktop_host() {
+            let above = unsafe { GetWindow(host, GW_HWNDPREV) };
+            if !above.is_null() {
+                return above;
+            }
+        }
+        HWND_NOTOPMOST
+    }
+
     fn parent_is_workerw(hwnd: HWND) -> bool {
         let parent = unsafe { GetParent(hwnd) };
         !parent.is_null() && class_name(parent) == "WorkerW"
@@ -2398,11 +2569,13 @@ mod imp {
                 return None;
             }
             // Same screen rect (parent-relative coords no longer
-            // apply), bottom of the top-level z-order, no
-            // activation: below apps, above the desktop layer.
+            // apply), directly above the desktop icon layer, no
+            // activation. NOT HWND_BOTTOM: that drops the widget
+            // behind Progman/WorkerW and it disappears while
+            // hovered (see unpinned_insert_after).
             SetWindowPos(
                 hwnd,
-                HWND_BOTTOM,
+                unpinned_insert_after(),
                 rect.left,
                 rect.top,
                 rect.right - rect.left,
@@ -2457,6 +2630,10 @@ mod imp {
     fn interaction_loop(identity: WidgetIdentity, generation: u64) {
         let mut cached_workerw: Option<HWND> = None;
         let mut away_since: Option<std::time::Instant> = None;
+        // Last rect seen while hover-unpinned: a move/resize
+        // vacates it, and the desktop must repaint it or a
+        // black trail stays behind (see invalidate_desktop_rect).
+        let mut last_rect: Option<(i32, i32, i32, i32)> = None;
         loop {
             if WATCHDOG_GENERATION.load(Ordering::SeqCst) != generation {
                 return;
@@ -2493,6 +2670,19 @@ mod imp {
                 let away_ms = away_since
                     .map(|at| at.elapsed().as_millis() as u64)
                     .unwrap_or(0);
+                // While unpinned, repaint whatever rect a drag or
+                // resize just vacated (black-trail fix). Runs
+                // before the action match so the final position
+                // is covered on the re-pin poll too.
+                if interacting {
+                    if let Some(rect) = window_rect(hwnd) {
+                        let current = (rect.left, rect.top, rect.right, rect.bottom);
+                        if let Some(vacated) = style_logic::vacated_rect(last_rect, current) {
+                            invalidate_desktop_rect(vacated);
+                        }
+                        last_rect = Some(current);
+                    }
+                }
                 match style_logic::interaction_action(
                     pinned,
                     interacting,
@@ -2505,16 +2695,32 @@ mod imp {
                         if let Some(workerw) = unpin_for_interaction(hwnd, &identity) {
                             cached_workerw = Some(workerw);
                             away_since = None;
+                            last_rect =
+                                window_rect(hwnd).map(|r| (r.left, r.top, r.right, r.bottom));
                         }
                     }
                     style_logic::InteractionAction::Repin => {
                         INTERACTION_UNPINNED.store(false, Ordering::SeqCst);
                         away_since = None;
-                        // Re-pin into the WorkerW it came from;
-                        // pin_hwnd class-checks it, and on failure
-                        // the watchdog's search takes over.
-                        pin_hwnd(hwnd, &identity, cached_workerw, visible);
+                        // Re-pin into a FRESHLY searched WorkerW,
+                        // not only the cached one: a desktop
+                        // Refresh rebuilds the icon/WorkerW layer,
+                        // and re-pinning into the stale layer
+                        // leaves the widget behind the new icons
+                        // (hover-disappear, Ahmed 23 Dec 2026).
+                        // Cached handle is the fallback when the
+                        // search finds nothing; pin_hwnd
+                        // class-checks either, and the watchdog's
+                        // search takes over on failure.
+                        let workerw = find_workerw().or(cached_workerw);
+                        pin_hwnd(hwnd, &identity, workerw, visible);
                         cached_workerw = None;
+                        // The re-parent itself can leave the same
+                        // black residue at the final rect; repaint
+                        // it once the widget is back in WorkerW.
+                        if let Some(rect) = last_rect.take() {
+                            invalidate_desktop_rect(rect);
+                        }
                     }
                     style_logic::InteractionAction::Hold => {}
                 }

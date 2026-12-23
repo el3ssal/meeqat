@@ -4281,3 +4281,32 @@ allowlist, round11 shape + marker pins + mutations, round12 exact
 step inventory). The workflow file itself still needs upload via
 Ahmed's signed-in Chrome (no Workflows permission on the GitHub
 App); gate tests + this note are pushed via push-files.
+
+## Device-test defects batch (23 Dec 2026 evening)
+
+Ahmed: program excellent; defects were (1) black rectangle left
+behind while dragging, (2) second launch from Start flickering the
+widget, (3) a framed black "Meeqat" window, (4) widget disappearing
+while hovered after desktop right-click > Refresh, (5) city change
+not changing displayed times. Root causes + fixes:
+- Hover-unpin used HWND_BOTTOM, dropping the widget behind
+  Progman/WorkerW (invisible while hovered, back on re-pin). Now
+  inserted directly above the freshly-searched desktop icon host;
+  re-pin re-searches WorkerW fresh (Refresh rebuilds the layer).
+- Style repair now strips all frame bits (caption/thickframe/
+  sysmenu/min/max) pinned and unpinned — never a framed window.
+- show_window on an already-visible, non-minimized widget returns
+  after style re-assert only; the unminimize/show/set_focus
+  sequence fought style repair and flickered on second launch.
+- Interaction thread invalidates the vacated screen rect on the
+  desktop during drag/resize and after re-pin (black trail).
+- Aladhan city endpoints return placeholder meta coordinates
+  8.8888888/7.7777777 for every city (live-verified Benha/
+  Alexandria/Cairo, 23 Dec 2026); trusting them poisoned the
+  primary local engine. Placeholder is now absent everywhere:
+  parse, saved-location validation (poisoned records drop), and
+  cache load healing (days kept, coordinates cleared; Benha
+  restores its known position). Screenshot times 05:16/06:49/
+  11:54/14:41/17:00/18:23 are exactly Benha 23 Dec Egyptian
+  method per Aladhan; Alexandria same day is 05:22/06:56/11:59/
+  14:45/17:03/18:27, now pinned in --self-test.

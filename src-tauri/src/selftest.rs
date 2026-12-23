@@ -237,7 +237,7 @@ fn check_calc() -> Check {
     // Reference values are the shipped engine's own outputs, pinned
     // by tests/calc.test.js (Benha 22 Dec 2026, method 5) and the
     // same engine for Cairo on the June solstice (UTC+3 DST).
-    let cases: [(&str, [String; 6], [&str; 6]); 2] = [
+    let cases: [(&str, [String; 6], [&str; 6]); 3] = [
         (
             "Benha 2026-12-22",
             egyptian_day(30.4668, 31.1848, 2026, 12, 22, 120.0).unwrap_or_else(|| {
@@ -266,6 +266,24 @@ fn check_calc() -> Check {
             }),
             ["04:08", "05:54", "12:57", "16:32", "19:59", "21:33"],
         ),
+        // City-change regression (Ahmed, 23 Dec 2026): a
+        // different city MUST produce different times.
+        // Alexandria values verified against Aladhan
+        // calendarByCity method 5 on 23 Dec 2026.
+        (
+            "Alexandria 2026-12-23",
+            egyptian_day(31.2001, 29.9187, 2026, 12, 23, 120.0).unwrap_or_else(|| {
+                [
+                    "?".into(),
+                    "?".into(),
+                    "?".into(),
+                    "?".into(),
+                    "?".into(),
+                    "?".into(),
+                ]
+            }),
+            ["05:22", "06:56", "11:59", "14:45", "17:03", "18:27"],
+        ),
     ];
     for (label, got, want) in &cases {
         if got.iter().map(String::as_str).collect::<Vec<_>>() != want.to_vec() {
@@ -279,7 +297,7 @@ fn check_calc() -> Check {
     (
         "calc-reference-day",
         true,
-        "Benha 2026-12-22 + Cairo 2026-06-21 exact (Egyptian method)".into(),
+        "Benha + Cairo + Alexandria exact, city change changes times (Egyptian method)".into(),
     )
 }
 

@@ -4,9 +4,9 @@
 //! error, never a guessed time. Method ids verified against
 //! api.aladhan.com/v1/methods (cache::METHOD_IDS).
 use crate::cache::{
-    country_mismatch, day_is_valid, days_in_month, is_benha_identity, normalize_time,
-    valid_date_key, valid_method, valid_timezone, valid_year_month, verified_country_for_timezone,
-    Cache, DayTimes, Location,
+    country_mismatch, day_is_valid, days_in_month, is_benha_identity, is_placeholder_coords,
+    normalize_time, valid_date_key, valid_method, valid_timezone, valid_year_month,
+    verified_country_for_timezone, Cache, DayTimes, Location,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -251,7 +251,16 @@ pub fn parse_calendar(
         // ignore; a present pair must agree across the month
         // (round 4) and with the requested location (round 5,
         // item 12). Rounding jitter within ~0.1 degree is fine.
-        match (entry.meta.latitude, entry.meta.longitude) {
+        // Aladhan's city endpoints report placeholder meta
+        // coordinates (8.8888888/7.7777777 for every city,
+        // verified live 23 Dec 2026): absent, not a position.
+        // Trusting them poisoned the local engine and city
+        // changes computed another continent's times.
+        let meta_coords = match (entry.meta.latitude, entry.meta.longitude) {
+            (Some(lat), Some(lng)) if is_placeholder_coords(lat, lng) => (None, None),
+            pair => pair,
+        };
+        match meta_coords {
             (Some(lat), Some(lng)) => {
                 if !lat.is_finite()
                     || !lng.is_finite()
@@ -1105,6 +1114,22 @@ mod tests {
         let day = &days["2026-12-22"];
         assert_eq!(day.fajr, "05:15");
         assert_eq!(day.isha, "18:23");
+    }
+
+    #[test]
+    fn placeholder_meta_coords_are_absent_not_a_position() {
+        // Live-verified 23 Dec 2026: calendarByCity returns
+        // 8.8888888/7.7777777 for Benha, Alexandria and Cairo
+        // alike. The days are real; the coordinates are not,
+        // and must never reach the local engine.
+        let body = sample_month().replace(
+            r#""meta":{"timezone":"Africa/Cairo","method":{"id":5}}"#,
+            r#""meta":{"timezone":"Africa/Cairo","method":{"id":5},"latitude":8.8888888,"longitude":7.7777777}"#,
+        );
+        let (days, tz, coords) = parse_calendar(&body, 2026, 12, 5, 0, None).unwrap();
+        assert_eq!(tz, "Africa/Cairo");
+        assert_eq!(days["2026-12-22"].fajr, "05:15");
+        assert_eq!(coords, None);
     }
 
     #[test]
