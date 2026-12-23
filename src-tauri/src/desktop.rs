@@ -1254,7 +1254,6 @@ mod style_logic {
 #[cfg(windows)]
 mod imp {
     use super::style_logic;
-    use std::ffi::c_void;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use windows_sys::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -2210,7 +2209,7 @@ mod imp {
         match window.hwnd() {
             // Tauri returns the `windows` crate HWND wrapping the raw
             // pointer; windows-sys HWND is the raw pointer itself.
-            Ok(handle) if !handle.0.is_null() => Some(handle.0 as *mut c_void),
+            Ok(handle) if !handle.0.is_null() => Some(handle.0),
             _ => None,
         }
     }

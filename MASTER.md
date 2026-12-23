@@ -4,7 +4,7 @@ Prayer-times desktop widget (Windows, macOS & Linux), public repo
 `el3ssal/meeqat`.
 Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 
-> Current-state note (23 Dec 2026, round-34 audit found no critical/important/medium or real-effect simple; its three rare detail families closed in a final small fix batch by Ahmed's explicit decision, complete locally, unpushed; upload + CI pending with Ahmed):
+> Current-state note (23 Dec 2026, round-34 audit found no critical/important/medium or real-effect simple; its three rare detail families closed in a final small fix batch by Ahmed's explicit decision; uploaded to `batch-1` with workflows/dependabot/icon.icns via Ahmed's Chrome; CI Build #54 at head 3637fa2: ubuntu + macos checks green, windows check failed on clippy `unnecessary_cast` in the cfg(windows) desktop-pinning code — fixed locally, re-push + CI re-run pending):
 > the "Stack & decisions", "Honest limits" and "What remains"
 > sections are kept current. Dated batch sections below them are
 > historical records as of their dates — where they say "panel",
