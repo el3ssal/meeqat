@@ -24,7 +24,18 @@ Name: **ميقات / Meeqat**, bundle id `com.el3ssal.meeqat`.
 > --self-test 5/5, --ui-test PASS under Xvfb, and FAIL (exit 1)
 > with the alert-save invoke deliberately broken; WebKitGTK
 > tolerates extracted timers like Node, so the exact
-> Illegal-invocation catch is the Windows CI run, not local):
+> Illegal-invocation catch is the Windows CI run, not local).
+> CI Build #63 at head 0b2f380 (workflow uploaded via Ahmed's
+> Chrome): windows + ubuntu checks green, macOS `cargo test`
+> failed to LINK — `symbol _EMBED_INFO_PLIST is already defined`
+> because `generate_context!` expanded twice (app builder in
+> lib.rs + self-test asset check in selftest.rs) and on macOS
+> each expansion embeds Info.plist under that fixed symbol.
+> Cross-clippy could not catch it: clippy does not link, and the
+> local macOS target check uses stub C. Fixed: one shared
+> `app_context()` in lib.rs is the only expansion; both paths
+> call it; a source-scan regression test pins the expansion
+> count to exactly one:
 > the "Stack & decisions", "Honest limits" and "What remains"
 > sections are kept current. Dated batch sections below them are
 > historical records as of their dates — where they say "panel",

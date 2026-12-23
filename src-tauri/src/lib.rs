@@ -10480,6 +10480,18 @@ fn stop_adhan(app: tauri::AppHandle) {
     let _ = app.emit("stop-adhan", ());
 }
 
+/// The single Tauri context for the whole binary.
+///
+/// `tauri::generate_context!()` must expand exactly ONCE: on macOS
+/// each expansion embeds Info.plist under the fixed symbol
+/// `_EMBED_INFO_PLIST`, so a second call site (the self-test asset
+/// check had one) fails the macOS link with "symbol already
+/// defined" while Windows/Linux link fine (Build #63, 23 Dec
+/// 2026). Both the app builder and `--self-test` go through here.
+pub(crate) fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 pub fn run() {
     // Headless self-test (Ahmed 23 Dec 2026): no builder, no
     // windows, no network — see selftest.rs. Exit code is the
@@ -11154,7 +11166,7 @@ pub fn run() {
             notify_settings_changed,
             stop_adhan
         ])
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building Meeqat")
         .run(|app_handle, event| {
             // macOS relaunch/Dock click while running arrives here,
@@ -11211,6 +11223,31 @@ mod tests {
     /// failures were exactly this).
     fn normalized_source(source: &str) -> String {
         source.replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn generate_context_expands_exactly_once() {
+        // Build #63: a second generate_context!() in selftest.rs
+        // linked fine on Windows/Linux but broke macOS, where each
+        // expansion defines _EMBED_INFO_PLIST. Cross-clippy cannot
+        // catch a duplicate-symbol LINK error (no linking, and the
+        // macOS target here uses stub C), so pin the count in
+        // source: exactly one expansion, inside app_context().
+        let lib = normalized_source(include_str!("lib.rs"));
+        let production = &lib[..lib.find("\nmod tests {").unwrap()];
+        let selftest = normalized_source(include_str!("selftest.rs"));
+        let expansions = |src: &str| {
+            src.lines()
+                .filter(|line| {
+                    let line = line.trim_start();
+                    !line.starts_with("//") && line.contains("generate_context!()")
+                })
+                .count()
+        };
+        let count = expansions(production) + expansions(&selftest);
+        assert_eq!(count, 1, "generate_context! must expand exactly once");
+        assert!(production.contains("pub(crate) fn app_context()"));
+        assert!(selftest.contains("crate::app_context()"));
     }
 
     #[test]

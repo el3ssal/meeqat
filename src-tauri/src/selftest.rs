@@ -422,7 +422,9 @@ fn check_backup_roundtrip(settings: &Settings) -> Check {
 // ------------------------------------------------------------------
 
 fn check_assets() -> Check {
-    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    // Shared single context: a second generate_context!() here
+    // broke the macOS link (_EMBED_INFO_PLIST defined twice).
+    let context = crate::app_context();
     let assets = context.assets();
     // (asset key, minimum plausible size, signature check)
     type AssetCheck = (&'static str, usize, fn(&[u8]) -> bool);
