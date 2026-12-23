@@ -991,7 +991,7 @@ const EXPECTED_BUILD_STEPS = {
     {
       "name": "Install Tauri Linux deps (Linux build)",
       "if": "matrix.platform == 'ubuntu-latest'",
-      "run": "sudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf\n"
+      "run": "sudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf xvfb\n"
     },
     {
       "name": "Install frontend tooling (Tauri CLI only, from lockfile)",
@@ -1007,6 +1007,21 @@ const EXPECTED_BUILD_STEPS = {
       "with": {
         "args": "${{ matrix.args }}"
       }
+    },
+    {
+      "name": "Self-test + UI test (Windows)",
+      "if": "matrix.platform == 'windows-latest'",
+      "run": "foreach ($mode in @('--self-test', '--ui-test')) {\n  $p = Start-Process -FilePath 'src-tauri/target/release/meeqat.exe' -ArgumentList $mode -Wait -PassThru -NoNewWindow\n  Write-Host \"$mode exit code: $($p.ExitCode)\"\n  if ($p.ExitCode -ne 0) { exit $p.ExitCode }\n}\n"
+    },
+    {
+      "name": "Self-test + UI test (macOS)",
+      "if": "matrix.platform == 'macos-latest'",
+      "run": "bin=\"$(ls -d src-tauri/target/release/bundle/macos/*.app)/Contents/MacOS/meeqat\"\n\"$bin\" --self-test\n\"$bin\" --ui-test\n"
+    },
+    {
+      "name": "Self-test + UI test (Linux)",
+      "if": "matrix.platform == 'ubuntu-latest'",
+      "run": "xvfb-run -a src-tauri/target/release/meeqat --self-test\nxvfb-run -a src-tauri/target/release/meeqat --ui-test\n"
     },
     {
       "name": "Upload portable exe (Windows)",
@@ -1434,6 +1449,10 @@ const ASSERT_FLOORS = {
   "round9-js.test.js": {
     "asserts": 84,
     "tests": 16
+  },
+  "selftest-ci.test.js": {
+    "asserts": 9,
+    "tests": 2
   },
   "settings.test.js": {
     "asserts": 62,
@@ -20320,6 +20339,7 @@ const RUST_TEST_FLOORS = {
   'src-tauri/src/aladhan.rs': 20,
   'src-tauri/src/desktop.rs': 19,
   'src-tauri/src/main.rs': 0,
+  'src-tauri/src/selftest.rs': 2,
   'src-tauri/build.rs': 0
 };
 
