@@ -229,6 +229,22 @@ npm run tauri dev      # run locally
 npm run tauri build    # produce installers for your OS
 ```
 
+The built binary can verify itself on your machine, without
+touching your real settings:
+
+```sh
+meeqat --self-test   # headless: prayer calc vs known values,
+                     # settings/cache/backup round-trips in a
+                     # temp dir, embedded adhan/font integrity
+meeqat --ui-test     # opens Settings, toggles the adhan checkbox
+                     # through the real save path, verifies the
+                     # write on disk (isolated data dir)
+```
+
+Both print one line per check and exit non-zero on any failure.
+CI runs both on Windows, macOS and Linux after every build,
+before any artifact is uploaded.
+
 ## Tech
 
 Rust + Tauri 2 core (fetch/cache/tray/window behavior), vanilla

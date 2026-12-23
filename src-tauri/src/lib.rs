@@ -1,6 +1,7 @@
 mod aladhan;
 mod cache;
 mod desktop;
+mod selftest;
 
 use cache::{AdhanPrayers, Cache, Location, Offsets, SavedLocation, Settings, Store, TrackingDay};
 use serde::Serialize;
@@ -2716,6 +2717,9 @@ fn spawn_bg_refresh_attempt(
     generation: u64,
     attempt: u32,
 ) {
+    if selftest::ui_test_requested() {
+        return; // --ui-test never touches the network
+    }
     let key = bg_fetch_key(&location, &settings, year, month);
     let token = {
         let state = app.state::<AppState>();
@@ -9061,6 +9065,9 @@ fn apply_update_check<T>(
 
 #[tauri::command]
 async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    if selftest::ui_test_requested() {
+        return Ok(None); // --ui-test never touches the network
+    }
     let state = app.state::<AppState>();
     let _op_guard = claim_update_operation(&app, UpdateOp::Checking)?;
     let result = async {
@@ -10126,7 +10133,7 @@ fn recreate_main_window_inner(app: &tauri::AppHandle, explicit: bool) {
 /// non-modal: the widget keeps running behind it and clicking
 /// elsewhere is never blocked. Single instance: re-clicking the
 /// pin/tray item focuses the existing window.
-fn open_settings_window(app: &tauri::AppHandle) {
+pub(crate) fn open_settings_window(app: &tauri::AppHandle) {
     // Serialize creation WITHOUT holding a lock across the
     // build/retry sleeps (round 12): one owner builds, other
     // openers poll briefly for the window and focus it.
@@ -10474,7 +10481,14 @@ fn stop_adhan(app: tauri::AppHandle) {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    // Headless self-test (Ahmed 23 Dec 2026): no builder, no
+    // windows, no network — see selftest.rs. Exit code is the
+    // verdict; CI runs this on the built binary per platform.
+    if std::env::args().any(|a| a == "--self-test") {
+        std::process::exit(selftest::run_self_test());
+    }
+    let ui_test = selftest::ui_test_requested();
+    let builder = tauri::Builder::default()
         // Geolocation permission (audit 10 + round 2 item 12):
         // ONLY the settings window (its "current location" button
         // is the sole caller; pages are bundled/local, strict CSP,
@@ -10490,13 +10504,20 @@ pub fn run() {
             }
             tauri::webview::PermissionKind::Geolocation => tauri::webview::PermissionResponse::Deny,
             _ => tauri::webview::PermissionResponse::Default,
-        })
-        // Second launch while running: show the widget (never hide it).
-        // This is the regain-control path when the tray icon is hidden;
-        // the saved tray preference is not touched.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        });
+    // Second launch while running: show the widget (never hide it).
+    // This is the regain-control path when the tray icon is hidden;
+    // the saved tray preference is not touched. Skipped in
+    // --ui-test: a second instance would exit 0 through this
+    // plugin and fake a pass while the real app keeps running.
+    let builder = if ui_test {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app);
         }))
+    };
+    let builder = builder
         // Official autostart plugin, Rust-side only (the frontend calls
         // our own commands, so no autostart capability permissions are
         // granted). macOS uses the builder default: LaunchAgent plist.
@@ -10538,9 +10559,14 @@ pub fn run() {
             tauri_plugin_autostart::Builder::new()
                 .app_name("Meeqat")
                 .build(),
-        )
-        // VISIBLE excluded for the same lockout reason as quit_app.
-        .plugin(
+        );
+    // VISIBLE excluded for the same lockout reason as quit_app.
+    // Skipped in --ui-test: it persists window state under the
+    // real app config dir, which the isolated test must not touch.
+    let builder = if ui_test {
+        builder
+    } else {
+        builder.plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_filter(|label| label == "main")
                 .with_state_flags(
@@ -10549,7 +10575,9 @@ pub fn run() {
                 )
                 .build(),
         )
-        .setup(|app| {
+    };
+    builder
+        .setup(move |app| {
             // Tray-only on macOS: no Dock icon / Cmd-Tab entry
             // (audit round 2, item 12). Failure is logged, never
             // fatal; the app still runs with a Dock icon.
@@ -10560,10 +10588,16 @@ pub fn run() {
             {
                 log_line!("[meeqat] macOS ActivationPolicy::Accessory failed: {e}");
             }
-            let dir = app.path().app_data_dir()?;
+            // --ui-test runs against an isolated temp data dir:
+            // the user's real settings/cache are never touched.
+            let dir = if ui_test {
+                selftest::ui_test_dir()
+            } else {
+                app.path().app_data_dir()?
+            };
             std::fs::create_dir_all(&dir)?;
             app.manage(AppState {
-                store: Store::new(dir),
+                store: Store::new(dir.clone()),
                 generation: std::sync::atomic::AtomicU64::new(0),
                 cache_lock: Mutex::new(()),
                 tray: Mutex::new(None),
@@ -10603,6 +10637,15 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             let settings = handle.state::<AppState>().store.load_settings();
+            if ui_test {
+                // No tray/autostart/shortcuts/pin/notification
+                // setup: the driver opens Settings, clicks the
+                // adhan checkbox through the real debounced save
+                // path, verifies the write on disk, and exits
+                // the process with the verdict (selftest.rs).
+                selftest::spawn_ui_test(handle, dir);
+                return Ok(());
+            }
             if let Some(warning) = wayland_warning(&settings.language) {
                 log_line!("[meeqat] {warning}");
             }
