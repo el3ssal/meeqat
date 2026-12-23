@@ -645,8 +645,8 @@ mod style_logic {
     /// supported): classic WorkerW sibling behind the
     /// DefView host wins when present (Win10 / early Win11);
     /// otherwise the Progman-child WorkerW (Win11 24H2+
-    /// raised desktop). Pure mirror of find_existing_workerw
-    /// order, unit-tested.
+    /// raised desktop). Used by find_existing_workerw to
+    /// pick between the two candidates; unit-tested.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum DesktopTopology {
         ClassicSibling,
@@ -2525,27 +2525,26 @@ mod imp {
         unsafe {
             EnumWindows(Some(enum_proc), &mut search as *mut WorkerSearch as LPARAM);
         }
-        if !search.workerw.is_null() {
-            return Some(search.workerw);
-        }
+        let classic = search.workerw;
         let progman_class = wide("Progman");
         let progman = unsafe { FindWindowW(progman_class.as_ptr(), std::ptr::null()) };
-        if progman.is_null() {
-            return None;
-        }
-        let workerw_class = wide("WorkerW");
-        let child = unsafe {
-            FindWindowExW(
-                progman,
-                std::ptr::null_mut(),
-                workerw_class.as_ptr(),
-                std::ptr::null(),
-            )
-        };
-        if child.is_null() {
-            None
+        let child = if progman.is_null() {
+            std::ptr::null_mut()
         } else {
-            Some(child)
+            let workerw_class = wide("WorkerW");
+            unsafe {
+                FindWindowExW(
+                    progman,
+                    std::ptr::null_mut(),
+                    workerw_class.as_ptr(),
+                    std::ptr::null(),
+                )
+            }
+        };
+        match style_logic::select_topology(!classic.is_null(), !child.is_null()) {
+            style_logic::DesktopTopology::ClassicSibling => Some(classic),
+            style_logic::DesktopTopology::RaisedProgmanChild => Some(child),
+            style_logic::DesktopTopology::None => None,
         }
     }
 
