@@ -3899,6 +3899,7 @@ mod tests {
     #[test]
     fn corrupt_settings_file_is_detected() {
         let dir = std::env::temp_dir().join(format!("meeqat-test-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let store = Store::new(dir.clone());
         assert!(!store.settings_file_corrupt()); // missing = first run
         fs::create_dir_all(&dir).unwrap();
@@ -3940,6 +3941,7 @@ mod tests {
     #[test]
     fn atomic_round_trip_and_corrupt_cache_is_ignored() {
         let dir = std::env::temp_dir().join(format!("meeqat-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let store = Store::new(dir.clone());
         let cache = realistic_cache();
         store.save_cache(&cache).unwrap();
@@ -4069,6 +4071,7 @@ mod tests {
     #[test]
     fn settings_update_preserves_untouched_fields() {
         let dir = std::env::temp_dir().join(format!("meeqat-test-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let store = Store::new(dir.clone());
         // User turns autostart + tray off.
         store

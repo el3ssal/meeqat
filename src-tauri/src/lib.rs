@@ -4425,12 +4425,14 @@ enum AutostartStartupAction {
 }
 
 /// Path comparison for autostart targets (pure for tests):
-/// Windows paths compare case-insensitively with either
-/// separator; surrounding quotes are ignored.
-fn autostart_target_stale(target: &str, current: &str, windows_style: bool) -> bool {
+/// Windows/macOS paths compare case-insensitively (either
+/// separator on Windows; APFS is case-insensitive by
+/// default, so a case-only plist difference must not read
+/// as stale and rewrite every boot); quotes are ignored.
+fn autostart_target_stale(target: &str, current: &str, case_insensitive: bool) -> bool {
     let normalize = |path: &str| {
         let trimmed = path.trim().trim_matches('"').trim();
-        if windows_style {
+        if case_insensitive {
             trimmed
                 .replace('\\', "/")
                 .trim_end_matches('/')
@@ -4452,7 +4454,7 @@ fn autostart_startup_action(
     registered: bool,
     entry: &AutostartEntry,
     current_target: &str,
-    windows_style: bool,
+    case_insensitive: bool,
 ) -> AutostartStartupAction {
     if !preference {
         return AutostartStartupAction::None;
@@ -4489,14 +4491,14 @@ fn autostart_startup_action(
                     && match &cell.target {
                         None => true,
                         Some(target) => {
-                            autostart_target_stale(target, current_target, windows_style)
+                            autostart_target_stale(target, current_target, case_insensitive)
                         }
                     }
             };
             let has_current_enabled = cells.iter().any(|cell| {
                 !cell.explicitly_disabled
                     && cell.target.as_deref().is_some_and(|target| {
-                        !autostart_target_stale(target, current_target, windows_style)
+                        !autostart_target_stale(target, current_target, case_insensitive)
                     })
             });
             // A stale/targetless USER cell is always repaired
@@ -4543,7 +4545,7 @@ fn autostart_startup_action(
 fn autostart_has_stale_system_cell(
     entry: &AutostartEntry,
     current_target: &str,
-    windows_style: bool,
+    case_insensitive: bool,
 ) -> bool {
     match entry {
         AutostartEntry::Present { cells } => cells.iter().any(|cell| {
@@ -4551,7 +4553,9 @@ fn autostart_has_stale_system_cell(
                 && !cell.explicitly_disabled
                 && match &cell.target {
                     None => true,
-                    Some(target) => autostart_target_stale(target, current_target, windows_style),
+                    Some(target) => {
+                        autostart_target_stale(target, current_target, case_insensitive)
+                    }
                 }
         }),
         _ => false,
@@ -10923,7 +10927,7 @@ pub fn run() {
                     settings.autostart_registered,
                     &entry,
                     &current_target,
-                    cfg!(windows),
+                    cfg!(any(windows, target_os = "macos")),
                 ) {
                     AutostartStartupAction::Register => {
                         let _ = apply_autostart(&handle, true);
@@ -10955,7 +10959,7 @@ pub fn run() {
                         if autostart_has_stale_system_cell(
                             &entry,
                             &current_target,
-                            cfg!(windows),
+                            cfg!(any(windows, target_os = "macos")),
                         ) {
                             log_line!(
                                 "[meeqat] stale HKLM autostart entry remains beside the                                  current user entry; not rewriting every boot (removing it needs admin)"
@@ -11156,6 +11160,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Source-scan tests must not depend on the checkout's
+    /// line endings: Windows CI checks out CRLF, so every
+    /// include_str! source is normalized to LF before any
+    /// pattern/segment scan (Build #56: 3 of 4 Windows test
+    /// failures were exactly this).
+    fn normalized_source(source: &str) -> String {
+        source.replace("\r\n", "\n")
+    }
 
     #[test]
     fn settings_size_never_panics_on_small_logical_screen() {
@@ -11814,6 +11827,7 @@ mod tests {
     #[test]
     fn export_write_is_atomic_and_private() {
         let dir = std::env::temp_dir().join(format!("meeqat-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("meeqat-settings.json");
         std::fs::write(&path, "old backup").unwrap();
@@ -12593,7 +12607,7 @@ mod tests {
         // live AppHandle/window to exercise directly (same
         // style as settings_changed_broadcasts... above):
         // ordering inside each function is the fix.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let segment = |name: &str| {
             let start = src
                 .find(&format!("fn {name}("))
@@ -12698,7 +12712,7 @@ mod tests {
         // included), and the frontends' real invoke forms.
         // handler == manifest == union of grants, each window
         // grants exactly what its frontend invokes.
-        let lib_rs = include_str!("lib.rs");
+        let lib_rs = normalized_source(include_str!("lib.rs"));
         let handler_start = lib_rs
             .find("tauri::generate_handler![")
             .expect("generate_handler! present");
@@ -12719,7 +12733,7 @@ mod tests {
             .collect();
         assert!(!handler.is_empty());
 
-        let build_rs = include_str!("../build.rs");
+        let build_rs = normalized_source(include_str!("../build.rs"));
         let manifest_start = build_rs
             .find(".commands(&[")
             .expect("AppManifest commands present");
@@ -12792,7 +12806,7 @@ mod tests {
                 .collect()
         };
         let widget_granted = capability(
-            include_str!("../capabilities/widget.json"),
+            &normalized_source(include_str!("../capabilities/widget.json")),
             "widget",
             &["main"],
             &[
@@ -12802,7 +12816,7 @@ mod tests {
             ],
         );
         let settings_granted = capability(
-            include_str!("../capabilities/settings.json"),
+            &normalized_source(include_str!("../capabilities/settings.json")),
             "settings",
             &["settings"],
             &["core:event:allow-listen"],
@@ -12889,12 +12903,14 @@ mod tests {
         };
         assert_eq!(
             widget_granted,
-            invoked(include_str!("../../src/app.js")),
+            invoked(&normalized_source(include_str!("../../src/app.js"))),
             "widget capability must grant exactly app.js commands"
         );
         assert_eq!(
             settings_granted,
-            invoked(include_str!("../../src/settings-app.js")),
+            invoked(&normalized_source(include_str!(
+                "../../src/settings-app.js"
+            ))),
             "settings capability must grant exactly settings-app.js commands"
         );
         for command in [
@@ -13165,7 +13181,7 @@ mod tests {
         // Startup contract: the preference-off branch falls
         // through to the XDG removal when the plugin sees
         // nothing (the never-retried hole).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         assert!(
             src.contains("} else if let Err(e) = sync_linux_xdg_autostart(false) {"),
             "startup must attempt XDG removal with the preference off"
@@ -13351,7 +13367,7 @@ mod tests {
         assert!(!autostart_startup_disable_needed(Some(false)));
         // Wiring: the startup preference-off branch uses
         // the unknown-safe decision, never unwrap_or(false).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("} else if !settings.autostart {").unwrap();
         let segment = &src[start..(start + 2500).min(src.len())];
         assert!(segment
@@ -13372,7 +13388,7 @@ mod tests {
         assert_eq!(sync_exhaustion_code(2, 2, 0, 1, true), "superseded");
         // Wiring: both apply paths (offline save, online
         // apply) set the flag sync_location passes on.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("async fn sync_location(").unwrap();
         let end = src[start..].find("fn save_settings(").unwrap() + start;
         let segment = &src[start..end];
@@ -13669,7 +13685,7 @@ mod tests {
         assert!(fetch_retry_delay(&default_location(), None, 0).is_some());
         assert!(fetch_retry_delay(&default_location(), None, BG_PARTIAL_MAX_RETRIES).is_none());
         // Wiring: the claimed background fetch schedules it.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src
             .find("fn spawn_bg_refresh_attempt_claimed(")
             .expect("bg fetch present");
@@ -13928,7 +13944,7 @@ mod tests {
             Some(8)
         );
         // Source contract: partial retry adopts, never frees first.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("fn schedule_partial_retry(").unwrap();
         let segment = &src[start..start + 3000];
         assert!(segment.contains("schedule_bg_retry_adopting"));
@@ -14005,25 +14021,30 @@ mod tests {
     #[test]
     fn round9_xdg_paths_and_command_timeout() {
         // Round 9, suspected item 12.
-        let home = std::path::Path::new("/home/tester");
+        // Platform-absolute bases derived from one root:
+        // "/home/tester" and "/xdg/config" are not absolute
+        // in Windows path semantics, so the XDG candidate
+        // was dropped there (Build #56). Same casing
+        // throughout: the dedupe below is case-sensitive.
+        let root = std::env::temp_dir();
+        let home = root.join("meeqat-xdg-home");
+        let xdg = root.join("meeqat-xdg-config");
+        let legacy = home
+            .join(".config")
+            .join("autostart")
+            .join("Meeqat.desktop");
+        assert_eq!(linux_autostart_paths(&home, None), vec![legacy.clone()]);
         assert_eq!(
-            linux_autostart_paths(home, None),
-            [home.join(".config/autostart/Meeqat.desktop")]
-        );
-        assert_eq!(
-            linux_autostart_paths(home, Some(std::path::Path::new("/xdg/config"))),
-            [
-                std::path::PathBuf::from("/xdg/config/autostart/Meeqat.desktop"),
-                home.join(".config/autostart/Meeqat.desktop"),
-            ]
+            linux_autostart_paths(&home, Some(&xdg)),
+            vec![xdg.join("autostart").join("Meeqat.desktop"), legacy]
         );
         // Relative XDG is ignored per spec; XDG == legacy dedupes.
         assert_eq!(
-            linux_autostart_paths(home, Some(std::path::Path::new("rel"))).len(),
+            linux_autostart_paths(&home, Some(std::path::Path::new("rel"))).len(),
             1
         );
         assert_eq!(
-            linux_autostart_paths(home, Some(&home.join(".config"))).len(),
+            linux_autostart_paths(&home, Some(&home.join(".config"))).len(),
             1
         );
         // Spawn failure is None (unknown), never a hang.
@@ -14101,7 +14122,7 @@ mod tests {
         // Round 9, medium item 4 + suspected item 12: guards
         // that need a live window to exercise — ordering in
         // source is the fix (same style as round 8).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let segment = |name: &str, len: usize| {
             let start = src
                 .find(&format!("fn {name}("))
@@ -14416,7 +14437,7 @@ mod tests {
             autostart_startup_action(false, false, &stale, current, false),
             AutostartStartupAction::None
         );
-        // Windows path comparison: case/separator-insensitive.
+        // Windows/macOS path comparison: case/separator-insensitive.
         assert!(!autostart_target_stale(
             r#""C:\Apps\Meeqat.exe""#,
             r"c:/apps/meeqat.exe",
@@ -14593,7 +14614,7 @@ mod tests {
         // settings-changed, and it is app.emit (all windows)
         // inside broadcast_settings_changed — never a
         // main-only emit the settings window cannot hear.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         assert_eq!(src.matches("emit(\"settings-changed\"").count(), 1);
         assert!(!src.contains("main.emit(\"settings-changed\""));
         let segment = |name: &str| {
@@ -15275,7 +15296,7 @@ Exec="/opt/\\$x/meeqat""#
         }
         // Guards that need a live window to exercise: ordering
         // in source is the fix (same style as round 9).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let segment = |name: &str, len: usize| {
             let start = src
                 .find(&format!("fn {name}("))
@@ -15417,8 +15438,8 @@ Exec="/opt/\\$x/meeqat""#
         );
         // Wiring: scheduling reads the per-location hint;
         // the across-locations hint no longer exists.
-        let lib = include_str!("lib.rs");
-        let aladhan = include_str!("aladhan.rs");
+        let lib = normalized_source(include_str!("lib.rs"));
+        let aladhan = normalized_source(include_str!("aladhan.rs"));
         assert!(lib.contains("retry_after_hint_for(location)"));
         // (Not the bare name: a test fn name ends in it.)
         let global_hint = format!("::retry_after_hint{}", "()");
@@ -15449,7 +15470,7 @@ Exec="/opt/\\$x/meeqat""#
         }
         // Wiring: the predicate is consulted before the
         // pin-clearing write in the import post-apply step.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("fn run_import_post_apply(").unwrap();
         let segment = &src[start..(start + 9000).min(src.len())];
         assert!(
@@ -15783,7 +15804,7 @@ Exec="/opt/\\$x/meeqat""#
         // outside catch_unwind. Both need live OS/plugin
         // surfaces to exercise, so source wiring is the
         // regression check (round 8/9 style).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let segment = |name: &str, len: usize| {
             let start = src
                 .find(&format!("fn {name}("))
@@ -15818,7 +15839,7 @@ Exec="/opt/\\$x/meeqat""#
             !src.contains(&unbounded),
             "an unbounded e.to_string() error path remains in lib.rs"
         );
-        let desktop = include_str!("desktop.rs");
+        let desktop = normalized_source(include_str!("desktop.rs"));
         let start = desktop.find("fn refuse_pin_locked(").unwrap();
         let seg = &desktop[start..(start + 1200).min(desktop.len())];
         assert!(seg.contains("log_line("), "refuse_pin_locked must log_line");
@@ -15872,7 +15893,7 @@ Exec="/opt/\\$x/meeqat""#
         // sleep + currency check and never sleeps the raw
         // delay (source check, round 8/9 style: spawning a
         // real AppHandle waiter is not unit-testable).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("fn schedule_bg_retry_adopting(").unwrap();
         let end = src[start..].find("fn spawn_bg_refresh(").unwrap() + start;
         let waiter = &src[start..end];
@@ -15886,7 +15907,7 @@ Exec="/opt/\\$x/meeqat""#
         // Suspected: eprintln! in the two Windows pin paths
         // reachable from pin/reassert callers outside
         // catch_unwind must be the non-panicking log_line.
-        let desktop = include_str!("desktop.rs");
+        let desktop = normalized_source(include_str!("desktop.rs"));
         for (name, next) in [
             ("fn wake_deferred_worker(", "fn queue_pin("),
             ("pub fn pin(", "fn pin_locked("),
@@ -15986,7 +16007,7 @@ Exec="/opt/\\$x/meeqat""#
         }
         assert!(validate_shortcut("Alt+Backspace").unwrap().is_some());
         assert!(validate_shortcut("Ctrl+Alt+M").unwrap().is_some());
-        let settings_js = include_str!("../../src/settings.js");
+        let settings_js = normalized_source(include_str!("../../src/settings.js"));
         assert!(
             settings_js.contains("parsed.key === 'backspace'"),
             "settings.js must mirror the Ctrl+Alt+Backspace refusal"
@@ -16107,7 +16128,7 @@ Exec="/opt/\\$x/meeqat""#
         // monitor is spawn_blocking (no Builder::spawn
         // failure dropping update_op/pending) and restores
         // pending before error-ignoring logging.
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("fn schedule_bg_retry_adopting(").unwrap();
         let end = src[start..].find("fn spawn_bg_refresh(").unwrap() + start;
         let waiter = &src[start..end];
@@ -16301,7 +16322,7 @@ Exec="/opt/\\$x/meeqat""#
         // reservation and the slot claim (source check,
         // round 8/9 style: a real AppHandle waiter is not
         // unit-testable).
-        let src = include_str!("lib.rs");
+        let src = normalized_source(include_str!("lib.rs"));
         let start = src.find("fn schedule_bg_retry_adopting(").unwrap();
         let end = src[start..].find("fn spawn_bg_refresh(").unwrap() + start;
         let schedule = &src[start..end];
@@ -16358,7 +16379,7 @@ Exec="/opt/\\$x/meeqat""#
                 "{accel} allowed={allowed} must mirror JS"
             );
         }
-        let settings_js = include_str!("../../src/settings.js");
+        let settings_js = normalized_source(include_str!("../../src/settings.js"));
         assert!(
             settings_js.contains("if (ctrl && parsed.key === 'tab') return 'dangerous';"),
             "settings.js ctrl+tab mirror line must stay"
