@@ -1,12 +1,15 @@
 {
-  "description": "Meeqat (\u0645\u064a\u0642\u0627\u062a) \u2014 calm prayer-times desktop widget for Windows, macOS and Linux",
+  "description": "Meeqat (ميقات) — calm prayer-times desktop widget for Windows, macOS and Linux",
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"
+  },
+  "engines": {
+    "node": "24.22.1"
   },
   "name": "meeqat",
   "private": true,
   "scripts": {
-    "check": "node --check src/logic.js && node --check src/calc.js && node --check src/i18n.js && node --check src/settings.js && node --check src/app.js && node --check src/settings-app.js && node --test \"tests/*.test.js\"",
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process'),path=require('path');const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name)):e.name.endsWith('.js')?[path.join(d,e.name)]:[]);const files=walk('src').sort();if(!files.length){console.error('no src/**/*.js files found');process.exit(1);}for(const f of files){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);}\" && node --test \"tests/*.test.js\"",
     "tauri": "tauri",
     "test": "node --test \"tests/*.test.js\""
   },

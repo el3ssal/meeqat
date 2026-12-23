@@ -56,7 +56,10 @@ test('tracking stats: today, streak, percentages', () => {
   const st = L.trackingStats(data, new Date(2026, 11, 22, 18));
   assert.equal(st.today, 2);
   assert.equal(st.streak, 2); // today incomplete -> streak ends yesterday
-  assert.equal(st.last7, Math.round(12 / 35 * 100));
+  // % windows cover completed days only: today (in progress) is in
+  // neither numerator nor denominator — 10 done over the previous
+  // 7 days, not 12/35 including today's partial count.
+  assert.equal(st.last7, Math.round(10 / 35 * 100));
   data['2026-12-22'] = full;
   assert.equal(L.trackingStats(data, new Date(2026, 11, 22, 18)).streak, 3);
   assert.deepEqual(L.trackingStats({}, new Date(2026, 11, 22)),

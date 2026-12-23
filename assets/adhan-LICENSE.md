@@ -1,9 +1,11 @@
 # Adhan recordings — license & attribution
 
-Two bundled recordings in `src/audio/`. Fajr has its own adhan
-(with «الصلاة خير من النوم» twice after حي على الفلاح); Dhuhr, Asr,
-Maghrib and Isha share the regular recording. No network fetch at
-runtime; both files ship inside the app.
+Five bundled recordings in `src/audio/`: the regular adhan, three
+additional muezzin recordings (Makkah, KLCC, Asim Javed) that the
+muezzin selector swaps in for Dhuhr, Asr, Maghrib and Isha, and the
+Fajr adhan (with «الصلاة خير من النوم» twice after حي على الفلاح),
+which is one recording shared by every muezzin choice. No network
+fetch at runtime; all five files ship inside the app.
 
 ## Regular adhan — `src/audio/adhan-regular.mp3`
 

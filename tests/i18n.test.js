@@ -76,7 +76,7 @@ test('t(): per-language lookup with Arabic fallback', () => {
       assert.strictEqual(I.t(lang, k), I.STRINGS[lang][k], lang + '.' + k);
     }
   }
-  assert.strictEqual(I.t('xx', 'location'), I.STRINGS.ar.location);
+  assert.strictEqual(I.t('xx', 'settings'), I.STRINGS.ar.settings);
   assert.strictEqual(I.t('ur', 'no-such-key'), 'no-such-key');
 });
 

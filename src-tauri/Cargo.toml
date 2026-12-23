@@ -3,6 +3,7 @@ name = "meeqat"
 version = "0.1.0"
 description = "Meeqat (ميقات) — calm prayer-times desktop widget"
 edition = "2021"
+rust-version = "1.100.1"
 license = "MIT"
 
 [lib]
