@@ -254,7 +254,7 @@ jobs:
       # here (every check step passed) uploads its own marker;
       # each build leg requires only its own platform's marker.
       - name: Upload check pass marker
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-passed-${{ matrix.platform }}
           path: package.json
@@ -374,7 +374,7 @@ jobs:
           xvfb-run -a src-tauri/target/release/meeqat --ui-test
       - name: Upload portable exe (Windows)
         if: matrix.platform == 'windows-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meeqat-windows-portable
           retention-days: 14
@@ -383,7 +383,7 @@ jobs:
           if-no-files-found: error
       - name: Upload Windows installer
         if: matrix.platform == 'windows-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meeqat-windows-nsis
           retention-days: 14
@@ -392,7 +392,7 @@ jobs:
           if-no-files-found: error
       - name: Upload Linux AppImage + deb
         if: matrix.platform == 'ubuntu-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meeqat-linux
           retention-days: 14
@@ -423,7 +423,7 @@ jobs:
           ls -l "$app.tar.gz"
       - name: Upload macOS DMG + app archive
         if: matrix.platform == 'macos-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meeqat-macos
           retention-days: 14
@@ -746,7 +746,7 @@ jobs:
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Upload signed release assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meeqat-signed-release
           retention-days: 30
