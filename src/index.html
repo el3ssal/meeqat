@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeqat — ميقات</title>
+<!-- Error banner listener first, before the stylesheet: a CSS
+     load failure fires before any body-end script could hear
+     it (round-9 small 6). -->
+<script src="settings-error.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="widget" class="widget" aria-label="مواقيت الصلاة">
+    <!-- Error banner: never a silent dead widget (round-7 small,
+         same contract as Settings). No inline script/style (CSP);
+         styled by .widget-error in styles.css, shown by
+         settings-error.js (loaded first) removing `hidden`. -->
+    <div id="widget-error" class="widget-error" role="alert" hidden></div>
+    <section id="wide">
+      <header class="pill">
+        <div class="pill-text">
+          <span id="wide-next-name" class="pill-name">—</span>
+          <span class="pill-label" id="pill-label" data-i18n="untilAdhan">تبقى على الأذان</span>
+        </div>
+        <div id="wide-countdown" class="countdown" dir="ltr"><span id="count-main">--:--</span><span id="count-sec" class="count-sec">:--</span></div>
+      </header>
+      <div class="columns">
+        <div class="col" id="col-right"></div>
+        <div class="hairline" aria-hidden="true"></div>
+        <div class="col" id="col-left"></div>
+      </div>
+      <div id="hijri-date" class="hijri"></div>
+      <div id="tracking-row" class="tracking-row" hidden></div>
+      <!-- Sticky failure line (round-10 medium 1): tracking /
+           toggle / scale failures show HERE, on the widget
+           face, until clicked away or the operation succeeds
+           — never only inside the closed context menu, where
+           opening it used to erase them unread. Hidden (and
+           the approved look untouched) while there is none.
+           A real button (round-11 small 7) so it is keyboard
+           focusable and Enter/Space activate it natively;
+           aria-live keeps the announcement the old
+           role="status" gave, without losing button
+           semantics. During the adhan, activating it stops
+           the adhan instead of dismissing (app.js). -->
+      <button type="button" id="widget-message" class="widget-message" aria-live="polite" hidden></button>
+    </section>
+
+
+    <!-- Tiny affordance only: settings gear. No status text. -->
+    <div class="affordances">
+      <button id="btn-location" type="button" title="الإعدادات" aria-label="الإعدادات">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58-2-3.46-2.4.96a7.6 7.6 0 0 0-1.62-.94L14.78 3h-4l-.36 2.52a7.6 7.6 0 0 0-1.62.94l-2.4-.96-2 3.46 2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58 2 3.46 2.4-.96c.5.38 1.04.7 1.62.94l.36 2.52h4l.36-2.52c.58-.24 1.12-.56 1.62-.94l2.4.96 2-3.46-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
+    <div id="grip" class="grip" title="تغيير الحجم" tabindex="0" role="slider" aria-label="تغيير الحجم" aria-valuemin="35" aria-valuemax="250" aria-valuenow="100"></div>
+
+    <!-- Right-click menu: the control path when the tray icon is
+         hidden. Checkmarks reflect real OS/tray state from Rust. -->
+    <nav id="context-menu" class="context-menu" hidden aria-label="قائمة ميقات">
+      <button type="button" data-action="toggle-widget"><span class="check"></span><span data-i18n="toggleWidget">إظهار/إخفاء الويدجيت</span></button>
+      <button type="button" data-action="location"><span class="check"></span><span data-i18n="settings">الإعدادات</span></button>
+      <button type="button" data-action="stop-adhan" id="menu-stop-adhan" hidden><span class="check"></span><span data-i18n="stopAdhan">إيقاف الأذان</span></button>
+      <button type="button" data-action="autostart"><span class="check" data-check="autostart"></span><span data-i18n="autostart">التشغيل مع بدء النظام</span></button>
+      <button type="button" data-action="tray"><span class="check" data-check="tray_visible"></span><span data-i18n="trayIcon">إظهار أيقونة الشريط</span></button>
+      <button type="button" data-action="quit"><span class="check"></span><span data-i18n="quit">إغلاق</span></button>
+      <p id="menu-error" class="menu-error" role="status"></p>
+    </nav>
+  </main>
+  <script src="logic.js"></script>
+  <script src="calc.js"></script>
+  <script src="i18n.js"></script>
+  <script src="settings.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "description": "Minimal permissions for the widget window (main) only: drag (startDragging), set-size (the JS fallback resize in app.js), event listen, and allow-<command> for exactly the custom commands src/app.js invokes (round 8 command ACL via AppManifest in build.rs) — settings-only commands (sync/import/export/install/open_external/...) are deliberately absent, so this webview cannot call them. core:default deliberately omitted - it would also grant tray/menu/devtools/app/path/webview defaults the frontend never uses. Split from the settings capability in round 7 so neither window holds permissions only the other uses.",
+  "identifier": "widget",
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:event:allow-listen",
+    "allow-load-state",
+    "allow-save-settings",
+    "allow-get-shell-state",
+    "allow-set-autostart",
+    "allow-set-tray-visible",
+    "allow-send-reminder",
+    "allow-claim-adhan",
+    "allow-send-prayer-notification",
+    "allow-check-update",
+    "allow-notify-update-available",
+    "allow-set-tracking-prayer",
+    "allow-hide-widget",
+    "allow-quit-widget",
+    "allow-open-settings",
+    "allow-resize-widget",
+    "allow-notify-settings-changed"
+  ],
+  "windows": [
+    "main"
+  ]
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri 2 merges an Info.plist placed next to tauri.conf.json into
+     the generated bundle Info.plist (keys here win). Note: wry does
+     not currently support geolocation on macOS, so the "current
+     location" button is hidden there and search is the way to set a
+     location. This prompt string stays ready for if/when support
+     lands, so it never denies silently. -->
+<plist version="1.0">
+<dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Meeqat uses your location only when you tap "current location", to calculate prayer times for where you are. / يستخدم ميقات موقعك فقط عند الضغط على «موقعي الحالي» لحساب مواقيت الصلاة لمكانك.</string>
+</dict>
+</plist>

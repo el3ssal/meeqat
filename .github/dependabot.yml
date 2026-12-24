@@ -1,0 +1,37 @@
+# Weekly version updates with a 5-day cooldown: a freshly
+# published (possibly compromised) release is not proposed for
+# merge the same day.
+version: 2
+updates:
+  # Keeps the SHA-pinned actions current (Dependabot updates the
+  # pin and its version comment together).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+  # Tauri CLI only; package-lock.json is the source of truth.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

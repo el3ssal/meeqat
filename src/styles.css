@@ -1,0 +1,249 @@
+/* Meeqat wide form — exact prototype spec (22 Dec 2026, extracted from
+   the prototype artifact; see MASTER.md). Prototype base 560x314;
+   the app window base is 880x494 (= 560x314 x 1.5714), so one spec px
+   = 1.5714 CSS px at scale 1. --u carries that unit times user scale. */
+:root {
+  --pill: #33465e;
+  --coral: #f26d5b;
+  --grey: #8b95a3;
+  --ink: #f7f9fb;
+  --label: #c3ccd7;
+  --hairline: rgba(255, 255, 255, 0.16);
+  --scale: 1;
+  --font-scale: 1;
+  --u: calc(var(--scale) * 1.5714px);
+  --uf: calc(var(--u) * var(--font-scale));
+  --bg: linear-gradient(168deg, #1c2839 0%, #17212f 55%, #151e2b 100%);
+  --surface: rgba(255,255,255,0.08);
+  --border: rgba(255,255,255,0.16);
+  --menu-bg: #223146;
+  --pill-hover: #3d5470;
+}
+/* Light theme: calm light variant, same shape/geometry. Dark above
+   is the prototype-exact default and is unchanged. */
+body[data-theme="light"] {
+  --pill: #dbe4ef;
+  --coral: #d84f3d;
+  --grey: #6b7684;
+  --ink: #1c2839;
+  --label: #4c5a6b;
+  --hairline: rgba(28,40,57,0.16);
+  --bg: linear-gradient(168deg, #f4f7fa 0%, #e9eff5 55%, #e2eaf2 100%);
+  --surface: rgba(28,40,57,0.06);
+  --border: rgba(28,40,57,0.16);
+  --menu-bg: #eef3f8;
+  --pill-hover: #c9d6e6;
+}
+/* AMOLED: true black background/surfaces (pixels off),
+   same shape/geometry and coral accent. */
+body[data-theme="amoled"] {
+  --pill: #101010;
+  --coral: #f26d5b;
+  --grey: #8b95a3;
+  --ink: #ffffff;
+  --label: #b8c0ca;
+  --hairline: rgba(255,255,255,0.18);
+  --bg: #000000;
+  --surface: rgba(255,255,255,0.07);
+  --border: rgba(255,255,255,0.18);
+  --menu-bg: #0d0d0d;
+  --pill-hover: #1c1c1c;
+}
+/* IBM Plex Sans Arabic, embedded (Ahmed's decision 22 Dec 2026).
+   Official source: google/fonts (ofl/ibmplexsansarabic), SIL OFL 1.1 —
+   license in fonts/OFL.txt. Subset woff2 (Arabic + Latin + digits),
+   local files only, no runtime network fetch. */
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("fonts/IBMPlexSansArabic-Light.woff2") format("woff2");
+  font-weight: 300; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("fonts/IBMPlexSansArabic-Regular.woff2") format("woff2");
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("fonts/IBMPlexSansArabic-Medium.woff2") format("woff2");
+  font-weight: 500; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("fonts/IBMPlexSansArabic-Bold.woff2") format("woff2");
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  background: transparent;
+  height: 100%;
+  overflow: hidden;
+  /* Embedded IBM Plex Sans Arabic (see @font-face above), system
+     Arabic fallback only if the local files fail to load. */
+  font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+.widget {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  border-radius: calc(30 * var(--u));
+  padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(10 * var(--u));
+}
+.countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 300;
+  letter-spacing: calc(1 * var(--u));
+  white-space: nowrap;
+}
+/* ---- Wide form (only form) ---- */
+#wide { display: flex; flex-direction: column; height: 100%; }
+.pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(18 * var(--u));
+  height: calc(78 * var(--u));
+  background: var(--pill);
+  border-radius: 999px;
+  padding: calc(14 * var(--u)) calc(30 * var(--u)) calc(14 * var(--u)) calc(34 * var(--u));
+}
+.pill-text { display: flex; align-items: baseline; gap: calc(12 * var(--u)); white-space: nowrap; }
+.pill-name { font-size: calc(27 * var(--uf)); font-weight: 700; line-height: 1.2; }
+.pill-label { font-size: calc(19 * var(--uf)); font-weight: 400; color: var(--label); }
+#wide-countdown { font-size: calc(50 * var(--uf)); line-height: 1; }
+.count-sec { font-size: calc(30 * var(--uf)); opacity: 0.72; }
+.columns {
+  display: flex;
+  align-items: flex-start;
+  margin-top: calc(14 * var(--u));
+  padding: calc(2 * var(--u)) calc(4 * var(--u)) calc(6 * var(--u));
+}
+.col { flex: 1; display: flex; flex-direction: column; }
+.hairline {
+  width: max(1px, calc(1 * var(--u)));
+  /* Spec: 142 spec-px tall (top inset 8, bottom inset 14) - fixed
+     height, never stretched by the column block (audit M10). */
+  height: calc(142 * var(--u));
+  background: var(--hairline);
+  margin: calc(8 * var(--u)) 0 calc(14 * var(--u));
+}
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: calc(11 * var(--u)) calc(26 * var(--u));
+  font-size: calc(24 * var(--uf));
+  line-height: 1.25;
+}
+.row .name { font-weight: 500; }
+.row .time { font-variant-numeric: tabular-nums; font-weight: 400; }
+.row.next { color: var(--coral); }
+.row.sunrise { color: var(--grey); }
+/* ---- Affordances / grip ---- */
+.affordances {
+  position: absolute; bottom: calc(10 * var(--u)); right: calc(16 * var(--u));
+  display: flex; gap: 6px; opacity: 0.8;
+}
+.affordances:hover { opacity: 1; }
+.affordances button {
+  background: transparent; border: 0; color: var(--grey); cursor: pointer;
+  padding: 6px; border-radius: 12px; line-height: 0;
+}
+.affordances button:hover { background: var(--surface); }
+.affordances button svg { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
+.grip {
+  position: absolute; bottom: 0; left: 0;
+  width: calc(24 * var(--u)); height: calc(24 * var(--u));
+  cursor: nesw-resize; opacity: 0.4;
+  background:
+    linear-gradient(45deg, transparent 55%, var(--grey) 55%, var(--grey) 62%, transparent 62%,
+      transparent 72%, var(--grey) 72%, var(--grey) 79%, transparent 79%);
+  border-bottom-left-radius: calc(30 * var(--u));
+}
+/* ---- Right-click context menu ---- */
+.context-menu {
+  position: absolute; z-index: 10; min-width: min(340px, calc(100% - 24px)); max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px); overflow-y: auto;
+  background: var(--menu-bg); border: 1px solid var(--border); border-radius: 24px;
+  padding: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  font-size: clamp(15px, calc(15 * var(--uf)), 27px);
+}
+.context-menu[hidden] { display: none; }
+.context-menu button[hidden] { display: none; }
+.context-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  background: transparent; border: 0; color: var(--ink); font: inherit;
+  text-align: start; padding: 11px 16px; border-radius: 16px; cursor: pointer;
+  white-space: normal; line-height: 1.35;
+}
+.context-menu button:hover { background: var(--surface); }
+.context-menu .check { width: 1.1em; flex: none; color: var(--coral); font-weight: 700; }
+/* pre-line: the menu lists every unread message on its own
+   line (round-11 medium 1) instead of hiding all but one. */
+.menu-error { color: var(--coral); font-size: 0.85em; padding: 4px 10px; overflow-wrap: anywhere; white-space: pre-line; }
+.menu-error:empty { display: none; }
+
+/* Hijri date: tiny, calm, bottom-centre — prototype shape intact. */
+.hijri {
+  position: absolute; bottom: calc(10 * var(--u)); left: 50%;
+  transform: translateX(-50%); color: var(--grey);
+  font-size: calc(13 * var(--uf)); white-space: nowrap; pointer-events: none;
+}
+html[dir="ltr"] .affordances { right: auto; left: calc(16 * var(--u)); }
+html[dir="ltr"] .grip { left: auto; right: 0; border-bottom-left-radius: 0; border-bottom-right-radius: calc(30 * var(--u)); transform: scaleX(-1); cursor: nwse-resize; }
+
+
+.tracking-row[hidden]{display:none}
+/* Round-8 small: --uf (not --u) so the tracking row follows
+   font_scale like every other text; focus-visible ring like
+   Settings, visible only for keyboard focus. */
+.tracking-row{position:absolute;bottom:calc(32*var(--u));left:50%;transform:translateX(-50%);display:flex;justify-content:center;gap:14px;font-size:calc(13*var(--uf));opacity:.9;white-space:nowrap}
+.tracking-row button{background:none;border:0;color:inherit;cursor:pointer;font:inherit;padding:2px 4px}
+.tracking-row .done{color:#7fd08c}
+.tracking-row button:focus-visible,
+.affordances button:focus-visible,
+.context-menu button:focus-visible {
+  outline: 2px solid var(--coral); outline-offset: 2px;
+}
+
+/* Sticky failure line (round-10 medium 1): overlay pill in
+   the menu's own colours, above the tracking row / Hijri
+   date, only while a failure is unread. Click dismisses
+   (app.js). The approved widget look is untouched while
+   it is hidden. */
+.widget-message {
+  position: absolute; z-index: 9; bottom: calc(58 * var(--u));
+  left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 32 * var(--u));
+  background: var(--menu-bg); border: 1px solid var(--border);
+  border-radius: 999px; padding: calc(6 * var(--u)) calc(16 * var(--u));
+  color: var(--coral); font-size: calc(13 * var(--uf));
+  line-height: 1.4; text-align: center; overflow-wrap: anywhere;
+  cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+  /* It is a real <button> now (round-11 small 7: keyboard
+     focus + Enter/Space); strip the UA button look so the
+     approved pill shape is pixel-identical. */
+  font-family: inherit; appearance: none; -webkit-appearance: none;
+}
+.widget-message[hidden] { display: none; }
+.widget-message:focus-visible {
+  outline: 2px solid var(--coral); outline-offset: 2px;
+}
+
+/* Error banner (round-7 small): overlay only, hidden until a
+   script fails to load or throws — the approved widget look is
+   untouched while it is hidden. Click dismisses (settings-error.js). */
+.widget-error {
+  position: absolute; z-index: 50; top: 0; inset-inline: 0;
+  background: #5b2320; color: #fff; padding: 10px 14px;
+  border-radius: calc(30 * var(--u)) calc(30 * var(--u)) 0 0;
+  font-size: clamp(13px, calc(13 * var(--uf)), 22px); line-height: 1.5;
+  overflow-wrap: anywhere; max-height: 60%; overflow-y: auto;
+  cursor: pointer;
+}
+.widget-error[hidden] { display: none; }

@@ -1,0 +1,34 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "description": "Minimal permissions for the settings window only: event listen (settings-changed in settings-app.js) and allow-<command> for exactly the custom commands src/settings-app.js invokes (round 8 command ACL via AppManifest in build.rs) — widget-only commands (save_settings/send_reminder/claim_adhan/hide_widget/quit_widget/open_settings/resize_widget/notify_update_available) are deliberately absent, so this webview cannot call them. It deliberately does NOT get allow-start-dragging or allow-set-size: only the widget uses those, and the settings window's min/max/close are native decorations needing no JS window-control permissions. core:default deliberately omitted. Split from the widget capability in round 7 (least privilege per window).",
+  "identifier": "settings",
+  "permissions": [
+    "core:event:allow-listen",
+    "allow-load-state",
+    "allow-sync-location",
+    "allow-get-shell-state",
+    "allow-set-autostart",
+    "allow-set-tray-visible",
+    "allow-set-reminder-enabled",
+    "allow-set-alert-settings",
+    "allow-set-asr-school",
+    "allow-set-calc-method",
+    "allow-set-ui-settings",
+    "allow-set-feature-settings",
+    "allow-export-settings",
+    "allow-import-settings",
+    "allow-open-external",
+    "allow-check-update",
+    "allow-install-update",
+    "allow-set-tracking-prayer",
+    "allow-set-tracking-enabled",
+    "allow-reset-tracking",
+    "allow-list-monitors",
+    "allow-set-monitor",
+    "allow-notify-settings-changed",
+    "allow-stop-adhan"
+  ],
+  "windows": [
+    "settings"
+  ]
+}
