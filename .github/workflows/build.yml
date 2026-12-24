@@ -61,7 +61,7 @@ jobs:
           # Never leave the job token in .git/config while
           # dependency code (npm/cargo build scripts) runs.
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.platform == 'ubuntu-latest'
         with:
           node-version: '24.22.1'
@@ -303,7 +303,7 @@ jobs:
           # Never leave the job token in .git/config while
           # dependency code (npm/cargo build scripts) runs.
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -488,7 +488,7 @@ jobs:
       - name: Clear any committed release-assets/dist before download
         run: |
           rm -rf release-assets dist
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Install signer CLI only (from lockfile, no scripts)
