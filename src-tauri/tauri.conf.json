@@ -55,7 +55,7 @@
   "version": "0.1.0",
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk4N0UyQUMwQTY1RTU4NUQKUldSZFdGNm13Q3ArbU51YkdVUmZrT09CZjg2V0hBK0hrSmIrRmEzdkxOMHdjeVdJdUpqQlE4MDMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5MEJCRjAwNzdENkU2RUUKUldUdTV0WjNBTDhMcVQwQWZRTmgwRUtzbStseHhSY3lscklLMTNlUWJHOStYSXN2UDZ3cGtCakYK",
       "endpoints": [
         "https://github.com/el3ssal/meeqat/releases/latest/download/latest.json"
       ],
