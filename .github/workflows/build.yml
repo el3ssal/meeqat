@@ -294,7 +294,7 @@ jobs:
       # (e.g. macOS runner capacity), no marker exists and
       # this download fails, stopping only this leg.
       - name: Download check pass marker (own platform gate)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: check-passed-${{ matrix.platform }}
           path: .check-gate
@@ -494,17 +494,17 @@ jobs:
       - name: Install signer CLI only (from lockfile, no scripts)
         run: npm ci --no-audit --no-fund --ignore-scripts
       - name: Download Windows installer artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: meeqat-windows-nsis
           path: dist/windows
       - name: Download Linux artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: meeqat-linux
           path: dist/linux
       - name: Download macOS artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: meeqat-macos
           path: dist/macos
@@ -774,7 +774,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Download signed release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: meeqat-signed-release
           path: release-assets
