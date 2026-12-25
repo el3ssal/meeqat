@@ -413,10 +413,10 @@ test('exec: collect rejects unsafe release asset names, accepts the safe set', (
     const dir = tmpFixture(t);
     const files = {
       'dist/windows/Meeqat_0.1.0_x64-setup.exe': 'exe',
-      'dist/linux/Meeqat_0.1.0_amd64.AppImage': 'appimage',
-      'dist/linux/Meeqat_0.1.0_amd64.deb': 'deb',
-      'dist/macos/Meeqat_0.1.0_aarch64.dmg': 'dmg',
-      'dist/macos/Meeqat.app.tar.gz': 'tar'
+      'dist/linux/appimage/Meeqat_0.1.0_amd64.AppImage': 'appimage',
+      'dist/linux/deb/Meeqat_0.1.0_amd64.deb': 'deb',
+      'dist/macos/dmg/Meeqat_0.1.0_aarch64.dmg': 'dmg',
+      'dist/macos/macos/Meeqat.app.tar.gz': 'tar'
     };
     for (const [rel, body] of Object.entries(files)) {
       fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });

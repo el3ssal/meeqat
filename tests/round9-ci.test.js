@@ -335,10 +335,10 @@ test('exec: stray committed release-assets/dist cannot reach collect',
     // run the real collect script: exactly the five assets,
     // no stray or hidden file among them.
     put('dist/windows/Meeqat_0.1.0_x64-setup.exe', 'exe');
-    put('dist/linux/Meeqat_0.1.0_amd64.AppImage', 'appimage');
-    put('dist/linux/Meeqat_0.1.0_amd64.deb', 'deb');
-    put('dist/macos/Meeqat_0.1.0_aarch64.dmg', 'dmg');
-    put('dist/macos/Meeqat.app.tar.gz', 'tar');
+    put('dist/linux/appimage/Meeqat_0.1.0_amd64.AppImage', 'appimage');
+    put('dist/linux/deb/Meeqat_0.1.0_amd64.deb', 'deb');
+    put('dist/macos/dmg/Meeqat_0.1.0_aarch64.dmg', 'dmg');
+    put('dist/macos/macos/Meeqat.app.tar.gz', 'tar');
     const collect = runBash(
       stepScript(build, 'Collect release assets'), dir);
     assert.equal(collect.status, 0,

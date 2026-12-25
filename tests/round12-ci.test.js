@@ -1142,7 +1142,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Collect release assets",
-      "run": "set -euo pipefail\nmkdir -p release-assets\ncollect() {\n  # $1 = glob, $2 = label\n  local matches=($1)\n  if [ \"${#matches[@]}\" != \"1\" ] || [ ! -f \"${matches[0]}\" ]; then\n    echo \"Expected exactly one $2 matching $1, found: ${matches[*]:-none}\"\n    find dist -type f | sort\n    exit 1\n  fi\n  # Round-8 simple item 3: a 0-byte asset would sign\n  # and verify cleanly (a signature over an empty\n  # file is valid) and ship as a broken installer.\n  if [ ! -s \"${matches[0]}\" ]; then\n    echo \"Release asset is empty (0 bytes): ${matches[0]}\"\n    exit 1\n  fi\n  local name\n  name=\"$(basename \"${matches[0]}\")\"\n  if ! printf '%s' \"$name\" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then\n    echo \"Release asset name is not URL-safe: $name\"\n    exit 1\n  fi\n  cp \"${matches[0]}\" \"release-assets/$name\"\n  echo \"$2: $name\"\n}\ncollect 'dist/windows/*.exe' 'Windows NSIS installer'\ncollect 'dist/linux/*.AppImage' 'Linux AppImage'\ncollect 'dist/linux/*.deb' 'Linux deb'\ncollect 'dist/macos/*.dmg' 'macOS DMG'\ncollect 'dist/macos/*.app.tar.gz' 'macOS updater archive'\nls -l release-assets\n"
+      "run": "set -euo pipefail\nmkdir -p release-assets\ncollect() {\n  # $1 = glob, $2 = label\n  local matches=($1)\n  if [ \"${#matches[@]}\" != \"1\" ] || [ ! -f \"${matches[0]}\" ]; then\n    echo \"Expected exactly one $2 matching $1, found: ${matches[*]:-none}\"\n    find dist -type f | sort\n    exit 1\n  fi\n  # Round-8 simple item 3: a 0-byte asset would sign\n  # and verify cleanly (a signature over an empty\n  # file is valid) and ship as a broken installer.\n  if [ ! -s \"${matches[0]}\" ]; then\n    echo \"Release asset is empty (0 bytes): ${matches[0]}\"\n    exit 1\n  fi\n  local name\n  name=\"$(basename \"${matches[0]}\")\"\n  if ! printf '%s' \"$name\" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then\n    echo \"Release asset name is not URL-safe: $name\"\n    exit 1\n  fi\n  cp \"${matches[0]}\" \"release-assets/$name\"\n  echo \"$2: $name\"\n}\ncollect 'dist/windows/*.exe' 'Windows NSIS installer'\ncollect 'dist/linux/appimage/*.AppImage' 'Linux AppImage'\ncollect 'dist/linux/deb/*.deb' 'Linux deb'\ncollect 'dist/macos/dmg/*.dmg' 'macOS DMG'\ncollect 'dist/macos/macos/*.app.tar.gz' 'macOS updater archive'\nls -l release-assets\n"
     },
     {
       "name": "Sign updater artifacts",
@@ -25280,10 +25280,10 @@ test('release-assets set model exact; collect script pinned (بسائط CI)', ()
     .filter((l) => l.trimStart().startsWith("collect '"));
   assert.deepEqual(collectLines.map((l) => l.trim()), [
     "collect 'dist/windows/*.exe' 'Windows NSIS installer'",
-    "collect 'dist/linux/*.AppImage' 'Linux AppImage'",
-    "collect 'dist/linux/*.deb' 'Linux deb'",
-    "collect 'dist/macos/*.dmg' 'macOS DMG'",
-    "collect 'dist/macos/*.app.tar.gz' 'macOS updater archive'"
+    "collect 'dist/linux/appimage/*.AppImage' 'Linux AppImage'",
+    "collect 'dist/linux/deb/*.deb' 'Linux deb'",
+    "collect 'dist/macos/dmg/*.dmg' 'macOS DMG'",
+    "collect 'dist/macos/macos/*.app.tar.gz' 'macOS updater archive'"
   ], 'collect must gather exactly the five reviewed assets');
 });
 

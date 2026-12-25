@@ -906,10 +906,10 @@ test('exec: collect release assets takes exactly the five, rejects dup/unsafe na
     const dir = tmpFixture(t2);
     const files = {
       'dist/windows/Meeqat_0.1.0_x64-setup.exe': 'exe',
-      'dist/linux/Meeqat_0.1.0_amd64.AppImage': 'appimage',
-      'dist/linux/Meeqat_0.1.0_amd64.deb': 'deb',
-      'dist/macos/Meeqat_0.1.0_aarch64.dmg': 'dmg',
-      'dist/macos/Meeqat.app.tar.gz': 'tar'
+      'dist/linux/appimage/Meeqat_0.1.0_amd64.AppImage': 'appimage',
+      'dist/linux/deb/Meeqat_0.1.0_amd64.deb': 'deb',
+      'dist/macos/dmg/Meeqat_0.1.0_aarch64.dmg': 'dmg',
+      'dist/macos/macos/Meeqat.app.tar.gz': 'tar'
     };
     for (const [rel, body] of Object.entries(files)) {
       fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
@@ -930,7 +930,7 @@ test('exec: collect release assets takes exactly the five, rejects dup/unsafe na
     fs.writeFileSync(path.join(d, 'dist/windows/Second.exe'), 'x'));
   assert.notEqual(runBash(script, dup, {}).status, 0, 'duplicate exe must fail');
   const missing = distFixture(t, (d) =>
-    fs.rmSync(path.join(d, 'dist/linux/Meeqat_0.1.0_amd64.deb')));
+    fs.rmSync(path.join(d, 'dist/linux/deb/Meeqat_0.1.0_amd64.deb')));
   assert.notEqual(runBash(script, missing, {}).status, 0, 'missing deb must fail');
 });
 
