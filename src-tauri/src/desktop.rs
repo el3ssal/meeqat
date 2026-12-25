@@ -1735,7 +1735,8 @@ mod style_logic {
 mod imp {
     use super::style_logic;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-    use windows_sys::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, RECT};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetParent, GetPropW,
         GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,

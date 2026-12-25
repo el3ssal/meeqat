@@ -87,7 +87,7 @@ const DIRECT_FLOORS = {
   'serde': '1.0.230',
   'serde_json': '1.0.157',
   'reqwest': '0.12.28',
-  'windows-sys': '0.59.0'
+  'windows-sys': '0.101.0'
 };
 
 // Round-15 متوسط CI 7: reviewed floors for every
