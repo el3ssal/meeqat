@@ -542,10 +542,10 @@ jobs:
             echo "$2: $name"
           }
           collect 'dist/windows/*.exe' 'Windows NSIS installer'
-          collect 'dist/linux/*.AppImage' 'Linux AppImage'
-          collect 'dist/linux/*.deb' 'Linux deb'
-          collect 'dist/macos/*.dmg' 'macOS DMG'
-          collect 'dist/macos/*.app.tar.gz' 'macOS updater archive'
+          collect 'dist/linux/appimage/*.AppImage' 'Linux AppImage'
+          collect 'dist/linux/deb/*.deb' 'Linux deb'
+          collect 'dist/macos/dmg/*.dmg' 'macOS DMG'
+          collect 'dist/macos/macos/*.app.tar.gz' 'macOS updater archive'
           ls -l release-assets
       # The ONLY step whose environment contains the signing key.
       # --app-version binds each signature to this release's version
