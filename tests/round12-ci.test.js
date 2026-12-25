@@ -885,13 +885,13 @@ function stripRustNonCode(src) {
 const EXPECTED_BUILD_STEPS = {
   "check": [
     {
-      "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "with": {
         "persist-credentials": false
       }
     },
     {
-      "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
       "if": "matrix.platform == 'ubuntu-latest'",
       "with": {
         "node-version": "24.22.1"
@@ -941,7 +941,7 @@ const EXPECTED_BUILD_STEPS = {
       "run": "sudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf\n"
     },
     {
-      "uses": "Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a",
+      "uses": "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
       "with": {
         "workspaces": "src-tauri"
       }
@@ -964,7 +964,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Upload check pass marker",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "check-passed-${{ matrix.platform }}",
         "path": "package.json",
@@ -976,20 +976,20 @@ const EXPECTED_BUILD_STEPS = {
   "build": [
     {
       "name": "Download check pass marker (own platform gate)",
-      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
       "with": {
         "name": "check-passed-${{ matrix.platform }}",
         "path": ".check-gate"
       }
     },
     {
-      "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "with": {
         "persist-credentials": false
       }
     },
     {
-      "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
       "with": {
         "node-version": "24.22.1"
       }
@@ -1001,7 +1001,7 @@ const EXPECTED_BUILD_STEPS = {
       }
     },
     {
-      "uses": "Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a",
+      "uses": "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
       "with": {
         "workspaces": "src-tauri"
       }
@@ -1044,7 +1044,7 @@ const EXPECTED_BUILD_STEPS = {
     {
       "name": "Upload portable exe (Windows)",
       "if": "matrix.platform == 'windows-latest'",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "meeqat-windows-portable",
         "retention-days": 14,
@@ -1056,7 +1056,7 @@ const EXPECTED_BUILD_STEPS = {
     {
       "name": "Upload Windows installer",
       "if": "matrix.platform == 'windows-latest'",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "meeqat-windows-nsis",
         "retention-days": 14,
@@ -1068,7 +1068,7 @@ const EXPECTED_BUILD_STEPS = {
     {
       "name": "Upload Linux AppImage + deb",
       "if": "matrix.platform == 'ubuntu-latest'",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "meeqat-linux",
         "retention-days": 14,
@@ -1085,7 +1085,7 @@ const EXPECTED_BUILD_STEPS = {
     {
       "name": "Upload macOS DMG + app archive",
       "if": "matrix.platform == 'macos-latest'",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "meeqat-macos",
         "retention-days": 14,
@@ -1097,7 +1097,7 @@ const EXPECTED_BUILD_STEPS = {
   ],
   "sign": [
     {
-      "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "with": {
         "persist-credentials": false
       }
@@ -1107,7 +1107,7 @@ const EXPECTED_BUILD_STEPS = {
       "run": "rm -rf release-assets dist\n"
     },
     {
-      "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
       "with": {
         "node-version": "24.22.1"
       }
@@ -1118,7 +1118,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Download Windows installer artifact",
-      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
       "with": {
         "name": "meeqat-windows-nsis",
         "path": "dist/windows"
@@ -1126,7 +1126,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Download Linux artifact",
-      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
       "with": {
         "name": "meeqat-linux",
         "path": "dist/linux"
@@ -1134,7 +1134,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Download macOS artifact",
-      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
       "with": {
         "name": "meeqat-macos",
         "path": "dist/macos"
@@ -1169,7 +1169,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Upload signed release assets",
-      "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
         "name": "meeqat-signed-release",
         "retention-days": 30,
@@ -1182,7 +1182,7 @@ const EXPECTED_BUILD_STEPS = {
   "publish": [
     {
       "name": "Download signed release assets",
-      "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
       "with": {
         "name": "meeqat-signed-release",
         "path": "release-assets"
@@ -1202,7 +1202,7 @@ const EXPECTED_BUILD_STEPS = {
 const EXPECTED_CODEQL_STEPS = {
   "analyze": [
     {
-      "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "with": {
         "persist-credentials": false
       }
@@ -1314,7 +1314,7 @@ const EXPECTED_PACKAGE_JSON = {
   "version": "0.1.0"
 };
 
-const EXPECTED_CARGO_TOML = "[package]\nname = \"meeqat\"\nversion = \"0.1.0\"\ndescription = \"Meeqat (ميقات) — calm prayer-times desktop widget\"\nedition = \"2021\"\nrust-version = \"1.100.1\"\nlicense = \"MIT\"\n\n[lib]\nname = \"meeqat_lib\"\ncrate-type = [\"staticlib\", \"cdylib\", \"rlib\"]\n\n[build-dependencies]\ntauri-build = { version = \"2\", features = [] }\n\n[dependencies]\ntauri = { version = \"2\", features = [\"tray-icon\", \"macos-private-api\"] }\ntauri-plugin-autostart = \"2\"\ntauri-plugin-notification = \"2\"\ntauri-plugin-single-instance = \"2\"\ntauri-plugin-window-state = \"2\"\ntauri-plugin-global-shortcut = \"2\"\ntauri-plugin-updater = \"2\"\ntauri-plugin-process = \"2\"\ntauri-plugin-dialog = \"2\"\ntauri-plugin-opener = \"2\"\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\nreqwest = { version = \"0.12\", default-features = false, features = [\"rustls-tls\", \"http2\"] }\n\n# Windows desktop pinning (src/desktop.rs): WorkerW/SetParent only.\n[target.'cfg(windows)'.dependencies]\nwindows-sys = { version = \"0.59\", features = [\"Win32_Foundation\", \"Win32_UI_WindowsAndMessaging\"] }\n[profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\nstrip = true\n";
+const EXPECTED_CARGO_TOML = "[package]\nname = \"meeqat\"\nversion = \"0.1.0\"\ndescription = \"Meeqat (ميقات) — calm prayer-times desktop widget\"\nedition = \"2021\"\nrust-version = \"1.100.1\"\nlicense = \"MIT\"\n\n[lib]\nname = \"meeqat_lib\"\ncrate-type = [\"staticlib\", \"cdylib\", \"rlib\"]\n\n[build-dependencies]\ntauri-build = { version = \"2\", features = [] }\n\n[dependencies]\ntauri = { version = \"2\", features = [\"tray-icon\", \"macos-private-api\"] }\ntauri-plugin-autostart = \"2\"\ntauri-plugin-notification = \"2\"\ntauri-plugin-single-instance = \"2\"\ntauri-plugin-window-state = \"2\"\ntauri-plugin-global-shortcut = \"2\"\ntauri-plugin-updater = \"2\"\ntauri-plugin-process = \"2\"\ntauri-plugin-dialog = \"2\"\ntauri-plugin-opener = \"2\"\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\nreqwest = { version = \"0.12\", default-features = false, features = [\"rustls-tls\", \"http2\"] }\n\n# Windows desktop pinning (src/desktop.rs): WorkerW/SetParent only.\n[target.'cfg(windows)'.dependencies]\nwindows-sys = { version = \"0.101\", features = [\"Win32_Foundation\", \"Win32_UI_WindowsAndMessaging\"] }\n[profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\nstrip = true\n";
 
 const EXPECTED_INFO_PLIST = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<!-- Tauri 2 merges an Info.plist placed next to tauri.conf.json into\n     the generated bundle Info.plist (keys here win). Note: wry does\n     not currently support geolocation on macOS, so the \"current\n     location\" button is hidden there and search is the way to set a\n     location. This prompt string stays ready for if/when support\n     lands, so it never denies silently. -->\n<plist version=\"1.0\">\n<dict>\n\t<key>NSLocationWhenInUseUsageDescription</key>\n\t<string>Meeqat uses your location only when you tap \"current location\", to calculate prayer times for where you are. / يستخدم ميقات موقعك فقط عند الضغط على «موقعي الحالي» لحساب مواقيت الصلاة لمكانك.</string>\n</dict>\n</plist>\n";
 
@@ -2708,20 +2708,20 @@ function stepProblems(label, workflow, expectedSteps) {
 // SHA literal after review, and this map is updated
 // in the same reviewed change.
 const EXPECTED_USES_COMMENTS = {
-  'actions/checkout@11d5960a326750d5838078e36cf38b85af677262':
-    'v4',
-  'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020':
-    'v4',
+  'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
+    'v7.0.1',
+  'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce':
+    'v7.2.0',
   'dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1':
     'stable',
-  'Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a':
-    'v2',
+  'Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0':
+    'v2.9.3',
   'tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4':
     'v0',
-  'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02':
-    'v4',
-  'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093':
-    'v4.3.0',
+  'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9':
+    'v7.0.2',
+  'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333':
+    'v8.0.2',
   'github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c':
     'v4.39.7',
   'github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c':
