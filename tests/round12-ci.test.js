@@ -1021,7 +1021,7 @@ const EXPECTED_BUILD_STEPS = {
     },
     {
       "name": "Build app (unsigned; macOS ad-hoc)",
-      "uses": "tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4",
+      "uses": "tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5",
       "with": {
         "args": "${{ matrix.args }}"
       }
@@ -2716,7 +2716,7 @@ const EXPECTED_USES_COMMENTS = {
     'stable',
   'Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0':
     'v2.9.3',
-  'tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4':
+  'tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5':
     'v0',
   'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9':
     'v7.0.2',
